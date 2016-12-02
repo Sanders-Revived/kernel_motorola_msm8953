@@ -73,6 +73,7 @@ struct ipv6_devconf {
         __s32           seg6_require_hmac;
 #endif
 	__s32		accept_ra_prefix_route;
+	__s32		enhanced_dad;
 
 	struct ctl_table_header *sysctl_header;
 };
