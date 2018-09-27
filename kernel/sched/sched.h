@@ -2547,14 +2547,20 @@ static inline bool uclamp_is_used(void)
 #endif /* CONFIG_UCLAMP_TASK */
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
+/*
+ * A task is considered boosted for placement when its effective UCLAMP_MIN
+ * is positive (as in android common), or when its group has the boosted
+ * flag set through the uclamp.boosted tunable.
+ */
+static inline bool uclamp_boosted(struct task_struct *p)
+{
+	return uclamp_eff_value(p, UCLAMP_MIN) > 0 ||
+	       READ_ONCE(task_group(p)->boosted);
+}
+
 static inline bool uclamp_latency_sensitive(struct task_struct *p)
 {
 	return READ_ONCE(task_group(p)->latency_sensitive);
-}
-
-static inline bool uclamp_boosted(struct task_struct *p)
-{
-	return READ_ONCE(task_group(p)->boosted);
 }
 #else
 static inline bool uclamp_latency_sensitive(struct task_struct *p)
