@@ -32,7 +32,7 @@ KSU_SETUP_URL="${KSU_SETUP_URL:-https://raw.githubusercontent.com/backslashxx/Ke
 KSU_DIR="$ROOT_DIR/KernelSU"
 WITH_KSU="${WITH_KSU:-0}"
 KSU_REF="${KSU_REF:-master}"
-WITH_OC="${WITH_OC:-0}"
+WITH_OC="${WITH_OC:-1}"
 
 HOSTCC="${HOSTCC:-cc}"
 JOBS="${JOBS:-$(command -v nproc >/dev/null && nproc --all || printf '1')}"
@@ -50,8 +50,8 @@ Usage: ./build.sh [options]
 
   --ksu             Build with Backslash KernelSU
   --no-ksu          Build without KernelSU (default)
-  --oc              Build with the 725MHz GPU operating point
-  --no-oc           Build with the stock GPU frequency table (default)
+  --oc              Build with the 725MHz GPU operating point (default)
+  --no-oc           Build with the stock GPU frequency table
   --clean           Remove out/ before building
   --jobs=N          Use N parallel jobs
   --regen           Regenerate the minimal defconfig
@@ -130,7 +130,12 @@ setup_dtbtool() {
 }
 
 setup_dtc() {
-    DTC_BIN="${DTC_BIN:-$(command -v dtc || true)}"
+    if [[ -z "${DTC_BIN:-}" ]]; then
+        DTC_BIN="$(command -v dtc || true)"
+        if [[ -z "$DTC_BIN" && -x "$OUT_DIR/scripts/dtc/dtc" ]]; then
+            DTC_BIN="$OUT_DIR/scripts/dtc/dtc"
+        fi
+    fi
     [[ -x "$DTC_BIN" ]] || die "dtc not found; install device-tree-compiler or set DTC_BIN"
     DTC_PATH="$(dirname "$DTC_BIN")/"
 }
@@ -280,9 +285,9 @@ setup_toolchain
 [[ "$WITH_KSU" == 0 ]] || setup_ksu
 mkdir -p "$OUT_DIR"
 setup_dtbtool
-setup_dtc
 configure_kernel
 build_kernel
+setup_dtc
 build_qcdt
 package_kernel
 printf '[+] Completed in %dm %ds\n' "$((SECONDS / 60))" "$((SECONDS % 60))"
