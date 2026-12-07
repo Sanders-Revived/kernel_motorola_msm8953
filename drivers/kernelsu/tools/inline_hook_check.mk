@@ -17,7 +17,7 @@ define check_ksu_hook_incompatible
 endef
 
 define check_ksu_manual_guard
-    ifeq ($$(shell grep -wq "CONFIG_KSU_MANUAL_HOOK" $(1); echo $$$$?),0)
+    ifeq ($$(shell grep -wq "CONFIG_KSU_MANUAL_HOOK" $(1) && ! grep -wq "CONFIG_KSU_SUSFS" $(1); echo $$$$?),0)
         $$(info -- $$(REPO_NAME)/susfs_inline: WARNING: Detected KSU_MANUAL_HOOK guard in $(1) file.)
         MANUAL_GUARD_FOUND := 1
     endif

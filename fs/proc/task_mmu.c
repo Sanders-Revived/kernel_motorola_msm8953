@@ -17,6 +17,9 @@
 #include <linux/shmem_fs.h>
 #include <linux/mm_inline.h>
 #include <linux/ctype.h>
+#if defined(CONFIG_KSU_SUSFS_SUS_KSTAT) || defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)
+#include <linux/susfs_def.h>
+#endif
 
 #include <asm/elf.h>
 #include <asm/uaccess.h>
@@ -347,6 +350,21 @@ static void show_vma_header_prefix(struct seq_file *m,
 		   MAJOR(dev), MINOR(dev), ino);
 }
 
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
+extern void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode,
+							dev_t *out_dev,
+							unsigned long *out_ino);
+#endif
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+extern struct srcu_struct susfs_srcu_open_redirect;
+extern int susfs_open_redirect_spoof_show_map_vma_srcu(
+							struct inode *inode,
+							unsigned long *out_ino,
+							dev_t *out_dev,
+							char **out_spoofed_name);
+#endif
+
 static void
 show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid)
 {
@@ -362,8 +380,42 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid)
 
 	if (file) {
 		struct inode *inode = file_inode(vma->vm_file);
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+		bool is_fuse = false;
+#endif
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+		if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
+			char *spoofed_redirected_name = NULL;
+			int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
+
+			if (!susfs_open_redirect_spoof_show_map_vma_srcu(inode,
+								&ino, &dev,
+								&spoofed_redirected_name)) {
+				pgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;
+				start = vma->vm_start;
+				end = vma->vm_end;
+				show_vma_header_prefix(m, start, end, flags, pgoff, dev,
+							       ino);
+				seq_pad(m, ' ');
+				if (spoofed_redirected_name)
+					seq_puts(m, spoofed_redirected_name);
+				seq_putc(m, '\n');
+				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
+				return;
+			}
+			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
+		}
+#endif
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+		if (SUSFS_IS_INODE_SUS_MAP(inode))
+			return;
+#endif
 		dev = inode->i_sb->s_dev;
 		ino = inode->i_ino;
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+		if (unlikely(susfs_is_inode_sus_kstat(inode, &is_fuse)))
+			susfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);
+#endif
 		pgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;
 	}
 
@@ -811,15 +863,49 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 	int ret = 0;
 	bool rollup_mode;
 	bool last_vma;
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	bool is_sus_map = false;
+#endif
+	unsigned long rollup_end = vma->vm_end;
+
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
+		if (!priv->rollup)
+			return 0;
+		is_sus_map = true;
+	}
+#endif
 
 	if (priv->rollup) {
 		rollup_mode = true;
 		mss = priv->rollup;
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+		if (!is_sus_map && mss->first) {
+#else
 		if (mss->first) {
+#endif
 			mss->first_vma_start = vma->vm_start;
 			mss->first = false;
 		}
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
 		last_vma = !m_next_vma(priv, vma);
+		if (is_sus_map) {
+			struct vm_area_struct *prev = vma->vm_prev;
+
+			if (!last_vma) {
+				m_cache_vma(m, vma);
+				return SEQ_SKIP;
+			}
+			while (prev && prev->vm_file &&
+				SUSFS_IS_INODE_SUS_MAP(file_inode(prev->vm_file)))
+				prev = prev->vm_prev;
+			if (!prev || mss->first)
+				return 0;
+			rollup_end = prev->vm_end;
+		}
+#else
+		last_vma = !m_next_vma(priv, vma);
+#endif
 	} else {
 		rollup_mode = false;
 		memset(&mss_stack, 0, sizeof(mss_stack));
@@ -828,6 +914,9 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 
 	smaps_walk.private = mss;
 
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	if (!is_sus_map) {
+#endif
 #ifdef CONFIG_SHMEM
 	/* In case of smaps_rollup, reset the value from previous vma */
 	mss->check_shmem_swap = false;
@@ -855,12 +944,15 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 #endif
 	/* mmap_sem is held in m_start */
 	walk_page_vma(vma, &smaps_walk);
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	}
+#endif
 
 	if (!rollup_mode) {
 		show_map_vma(m, vma, is_pid);
 	} else if (last_vma) {
 		show_vma_header_prefix(
-			m, mss->first_vma_start, vma->vm_end, 0, 0, 0, 0);
+			m, mss->first_vma_start, rollup_end, 0, 0, 0, 0);
 		seq_pad(m, ' ');
 		seq_puts(m, "[rollup]\n");
 	} else {
@@ -1321,8 +1413,14 @@ static int pagemap_pte_hole(unsigned long start, unsigned long end,
 			break;
 
 		/* Addresses in the VMA. */
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+		if ((vma->vm_flags & VM_SOFTDIRTY) &&
+			!(vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))))
+			pme = make_pme(0, PM_SOFT_DIRTY);
+#else
 		if (vma->vm_flags & VM_SOFTDIRTY)
 			pme = make_pme(0, PM_SOFT_DIRTY);
+#endif
 		for (; addr < min(end, vma->vm_end); addr += PAGE_SIZE) {
 			err = add_to_pagemap(addr, &pme, pm);
 			if (err)
@@ -1368,6 +1466,22 @@ static pagemap_entry_t pte_to_pagemap_entry(struct pagemapread *pm,
 	return make_pme(frame, flags);
 }
 
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+static int pagemap_sus_map_fill_zero(unsigned long addr, unsigned long end,
+				     struct pagemapread *pm)
+{
+	pagemap_entry_t pme = make_pme(0, 0);
+	int err = 0;
+
+	for (; addr < end; addr += PAGE_SIZE) {
+		err = add_to_pagemap(addr, &pme, pm);
+		if (err)
+			break;
+	}
+	return err;
+}
+#endif
+
 static int pagemap_pmd_range(pmd_t *pmdp, unsigned long addr, unsigned long end,
 			     struct mm_walk *walk)
 {
@@ -1376,6 +1490,12 @@ static int pagemap_pmd_range(pmd_t *pmdp, unsigned long addr, unsigned long end,
 	spinlock_t *ptl;
 	pte_t *pte, *orig_pte;
 	int err = 0;
+
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	if (vma && vma->vm_file &&
+		SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
+		return pagemap_sus_map_fill_zero(addr, end, pm);
+#endif
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	ptl = pmd_trans_huge_lock(pmdp, vma);
@@ -1452,6 +1572,12 @@ static int pagemap_hugetlb_range(pte_t *ptep, unsigned long hmask,
 	u64 flags = 0, frame = 0;
 	int err = 0;
 	pte_t pte;
+
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+	if (vma && vma->vm_file &&
+		SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
+		return pagemap_sus_map_fill_zero(addr, end, pm);
+#endif
 
 	if (vma->vm_flags & VM_SOFTDIRTY)
 		flags |= PM_SOFT_DIRTY;

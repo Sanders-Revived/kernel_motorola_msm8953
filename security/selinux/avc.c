@@ -34,6 +34,12 @@
 #include "avc_ss.h"
 #include "classmap.h"
 
+#ifdef CONFIG_KSU_SUSFS
+extern u32 susfs_ksu_sid;
+extern u32 susfs_priv_app_sid;
+extern struct static_key_false susfs_is_avc_log_spoofing_enabled;
+#endif
+
 #define AVC_CACHE_SLOTS			512
 #define AVC_DEF_CACHE_THRESHOLD		512
 #define AVC_CACHE_RECLAIM		16
@@ -186,12 +192,29 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
 		kfree(scontext);
 	}
 
-	rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
+#ifdef CONFIG_KSU_SUSFS
+	if (static_branch_likely(&susfs_is_avc_log_spoofing_enabled) &&
+		unlikely(susfs_ksu_sid && tsid == susfs_ksu_sid)) {
+		/* The SID cache may not be initialized yet.  Never expose SID 0 in
+		 * the spoofed AVC record; the userspace-visible context is stable. */
+		if (susfs_priv_app_sid) {
+			rc = security_sid_to_context(state, susfs_priv_app_sid,
+					     &scontext, &scontext_len);
+			if (!rc)
+				kfree(scontext);
+		}
+		audit_log_format(ab, " tcontext=%s",
+				  "u:r:priv_app:s0:c512,c768");
+	} else
+#endif
+	{
+		rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
 	if (rc)
 		audit_log_format(ab, " tsid=%d", tsid);
 	else {
 		audit_log_format(ab, " tcontext=%s", scontext);
 		kfree(scontext);
+	}
 	}
 
 	BUG_ON(!tclass || tclass >= ARRAY_SIZE(secclass_map));

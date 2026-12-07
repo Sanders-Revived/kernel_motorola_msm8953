@@ -57,6 +57,9 @@
 #include <linux/oom.h>
 #include <linux/compat.h>
 #include <linux/vmalloc.h>
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
 
 #include <asm/uaccess.h>
 #include <asm/mmu_context.h>
@@ -1676,7 +1679,24 @@ static int exec_binprm(struct linux_binprm *bprm)
 	return ret;
 }
 
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#if defined(CONFIG_KSU_MANUAL_HOOK) || defined(CONFIG_KSU_SUSFS)
+#ifdef CONFIG_KSU_SUSFS
+extern struct static_key_true ksu_su_compat_enabled;
+extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
+extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+				void *argv, void *envp, int *flags);
+extern int ksu_handle_post_execveat_sucompat(int *fd,
+				struct filename **filename_ptr, void *argv,
+				void *envp, int *flags, int *retval);
+#ifndef KSU_NO_PREINIT
+extern int ksu_setup_preinit_file(struct filename **filename_ptr,
+				struct user_arg_ptr *argv_user);
+extern int ksu_preinit_handle_post_execveat(int *fd,
+				struct filename **filename_ptr, void *argv_user,
+				void *envp_user, int *flags, int *retval,
+				int *preinit_fd);
+#endif
+#endif
 __attribute__((hot))
 extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr,
 				void *argv, void *envp, int *flags);
@@ -1692,7 +1712,10 @@ extern int ksu_handle_post_execveat(int *fd,
 static int __do_execve_file(int fd, struct filename *filename,
 			    struct user_arg_ptr argv,
 			    struct user_arg_ptr envp,
-			    int flags, struct file *file)
+			    int flags, struct file *file,
+			    bool is_su_session,
+			    bool is_ksu_preinit_session,
+			    int preinit_fd)
 {
 	char *pathbuf = NULL;
 	struct linux_binprm *bprm;
@@ -1718,6 +1741,11 @@ static int __do_execve_file(int fd, struct filename *filename,
 	 * further execve() calls fail. */
 	current->flags &= ~PF_NPROC_EXCEEDED;
 
+#if defined(CONFIG_KSU_SUSFS) && !defined(KSU_NO_PREINIT)
+orig_flow:
+#endif
+	pathbuf = NULL;
+	displaced = NULL;
 	retval = unshare_files(&displaced);
 	if (retval)
 		goto out_ret;
@@ -1826,10 +1854,14 @@ static int __do_execve_file(int fd, struct filename *filename,
 	free_bprm(bprm);
 	kfree(pathbuf);
 
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#if defined(CONFIG_KSU_MANUAL_HOOK) && !defined(CONFIG_KSU_SUSFS)
 	if (filename)
 		ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags,
 					 &retval);
+#elif defined(CONFIG_KSU_SUSFS)
+	if (filename && is_su_session && retval >= 0)
+		ksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,
+						&flags, &retval);
 #endif
 	if (filename)
 		putname(filename);
@@ -1850,13 +1882,25 @@ out_unmark:
 out_free:
 	free_bprm(bprm);
 	kfree(pathbuf);
+	pathbuf = NULL;
 
 out_files:
 	if (displaced)
 		reset_files_struct(displaced);
 out_ret:
+#if defined(CONFIG_KSU_SUSFS) && !defined(KSU_NO_PREINIT)
+	if (is_ksu_preinit_session &&
+		ksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp,
+						&flags, &retval, &preinit_fd)) {
+		is_ksu_preinit_session = false;
+		file = NULL;
+		pathbuf = NULL;
+		displaced = NULL;
+		goto orig_flow;
+	}
+#endif
 
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#if defined(CONFIG_KSU_MANUAL_HOOK) && !defined(CONFIG_KSU_SUSFS)
 	if (filename)
 		ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags,
 					 &retval);
@@ -1871,10 +1915,36 @@ static int do_execveat_common(int fd, struct filename *filename,
 			      struct user_arg_ptr envp,
 			      int flags)
 {
-#ifdef CONFIG_KSU_MANUAL_HOOK
+	bool is_su_session = false;
+	bool is_ksu_preinit_session = false;
+	int preinit_fd = 0;
+
+	if (IS_ERR(filename))
+		return PTR_ERR(filename);
+
+#if defined(CONFIG_KSU_MANUAL_HOOK) && !defined(CONFIG_KSU_SUSFS)
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+#elif defined(CONFIG_KSU_SUSFS)
+	if (likely(!susfs_is_current_proc_no_su()) &&
+		static_branch_likely(&ksu_su_compat_enabled)) {
+		if (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted))
+			is_su_session = !ksu_handle_execveat(&fd, &filename, &argv,
+							&envp, &flags);
+		else
+			is_su_session = !ksu_handle_execveat_sucompat(&fd, &filename,
+							&argv, &envp, &flags);
+	}
+	#if defined(CONFIG_KSU_SUSFS) && !defined(KSU_NO_PREINIT)
+	if (unlikely(current->pid == 1) && !is_su_session &&
+		(fd == AT_FDCWD || !(flags & AT_EMPTY_PATH))) {
+		preinit_fd = ksu_setup_preinit_file(&filename, &argv);
+		if (preinit_fd > 0)
+			is_ksu_preinit_session = true;
+	}
 #endif
-	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
+#endif
+	return __do_execve_file(fd, filename, argv, envp, flags, NULL,
+				is_su_session, is_ksu_preinit_session, preinit_fd);
 }
 
 int do_execve_file(struct file *file, void *__argv, void *__envp)
@@ -1882,7 +1952,8 @@ int do_execve_file(struct file *file, void *__argv, void *__envp)
 	struct user_arg_ptr argv = { .ptr.native = __argv };
 	struct user_arg_ptr envp = { .ptr.native = __envp };
 
-	return __do_execve_file(AT_FDCWD, NULL, argv, envp, 0, file);
+	return __do_execve_file(AT_FDCWD, NULL, argv, envp, 0, file,
+				false, false, 0);
 }
 
 int do_execve(struct filename *filename,

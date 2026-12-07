@@ -30,12 +30,14 @@ AK3_BRANCH="${AK3_BRANCH:-sanders}"
 AK3_SUPPORTED_VERSIONS="${AK3_SUPPORTED_VERSIONS:-16 - 99}"
 
 WITH_KSU="${WITH_KSU:-0}"
+WITH_SUSFS="${WITH_SUSFS:-0}"
 WITH_OC="${WITH_OC:-1}"
 
 HOSTCC="${HOSTCC:-cc}"
 JOBS="${JOBS:-$(command -v nproc >/dev/null && nproc --all || printf '1')}"
 CLEAN=0
 ACTION=build
+KSU_MODE=""
 
 die() {
     printf '[!] %s\n' "$*" >&2
@@ -47,7 +49,9 @@ usage() {
 Usage: ./build.sh [options]
 
   --ksu             Build with BakaSU and manual hooks
+  --susfs           Build with BakaSU and SUSFS v2.4 inline hooks
   --no-ksu          Build without KernelSU (default)
+  --no-susfs        Disable SUSFS when using BakaSU
   --oc              Build with the 725MHz GPU operating point (default)
   --no-oc           Build with the stock GPU frequency table
   --clean           Remove out/ before building
@@ -57,7 +61,7 @@ Usage: ./build.sh [options]
   -h, --help        Show this help
 
 Useful variables: TC_DIR, DTBTOOL_DIR, DTBTOOL_BIN, DTC_BIN,
-DTBTOOL_REF, AK3_SUPPORTED_VERSIONS and JOBS.
+DTBTOOL_REF, AK3_SUPPORTED_VERSIONS, WITH_SUSFS and JOBS.
 EOF
 }
 
@@ -66,8 +70,25 @@ parse_args() {
 
     for arg in "$@"; do
         case "$arg" in
-            --ksu) WITH_KSU=1 ;;
-            --no-ksu) WITH_KSU=0 ;;
+            --ksu)
+                [[ -z "$KSU_MODE" || "$KSU_MODE" == ksu ]] || die "--ksu conflicts with --susfs/--no-ksu"
+                KSU_MODE=ksu
+                WITH_KSU=1
+                WITH_SUSFS=0
+                ;;
+            --susfs)
+                [[ -z "$KSU_MODE" || "$KSU_MODE" == susfs ]] || die "--susfs conflicts with --ksu/--no-ksu"
+                KSU_MODE=susfs
+                WITH_KSU=1
+                WITH_SUSFS=1
+                ;;
+            --no-ksu)
+                [[ -z "$KSU_MODE" || "$KSU_MODE" == no-ksu ]] || die "--no-ksu conflicts with --ksu/--susfs"
+                KSU_MODE=no-ksu
+                WITH_KSU=0
+                WITH_SUSFS=0
+                ;;
+            --no-susfs) WITH_SUSFS=0 ;;
             --oc) WITH_OC=1 ;;
             --no-oc) WITH_OC=0 ;;
             --clean|-c) CLEAN=1 ;;
@@ -80,6 +101,8 @@ parse_args() {
     done
 
     [[ "$WITH_KSU" == 0 || "$WITH_KSU" == 1 ]] || die "WITH_KSU must be 0 or 1"
+    [[ "$WITH_SUSFS" == 0 || "$WITH_SUSFS" == 1 ]] || die "WITH_SUSFS must be 0 or 1"
+    [[ "$WITH_KSU" == 1 || "$WITH_SUSFS" == 0 ]] || die "WITH_SUSFS requires WITH_KSU=1"
     [[ "$WITH_OC" == 0 || "$WITH_OC" == 1 ]] || die "WITH_OC must be 0 or 1"
     [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 }
@@ -152,7 +175,11 @@ configure_kernel() {
     local config_targets=("$DEFCONFIG")
 
     if [[ "$WITH_KSU" == 1 ]]; then
-        config_targets+=(ksu.config)
+        if [[ "$WITH_SUSFS" == 1 ]]; then
+            config_targets+=(susfs.config)
+        else
+            config_targets+=(ksu.config)
+        fi
     fi
 
     kernel_make "${config_targets[@]}"
@@ -219,7 +246,10 @@ package_kernel() {
     local commit zip_name zip_path
     commit="$(git rev-parse --short=8 HEAD 2>/dev/null || printf 'local')"
     zip_name="Aurora-Kernel-${DEVICE}-$(date '+%Y%m%d-%H%M')-${commit}"
-    [[ "$WITH_KSU" == 1 ]] && zip_name+="-BakaSU"
+    if [[ "$WITH_KSU" == 1 ]]; then
+        zip_name+="-BakaSU"
+        [[ "$WITH_SUSFS" == 1 ]] && zip_name+="-SUSFS"
+    fi
     [[ "$WITH_KSU" == 0 ]] && zip_name+="-NoKSU"
     [[ "$WITH_OC" == 1 ]] && zip_name+="-OC"
     [[ "$WITH_OC" == 0 ]] && zip_name+="-NoOC"
@@ -267,7 +297,7 @@ fi
 
 SECONDS=0
 printf '[*] Building %s (%s, KSU=%s, OC=%s)\n' \
-    "$DEVICE_NAME" "$DEFCONFIG" "$WITH_KSU" "$WITH_OC"
+    "$DEVICE_NAME" "$DEFCONFIG" "$WITH_KSU/$WITH_SUSFS" "$WITH_OC"
 setup_toolchain
 mkdir -p "$OUT_DIR"
 setup_dtbtool
