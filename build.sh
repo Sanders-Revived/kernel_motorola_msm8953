@@ -29,10 +29,7 @@ AK3_REPO="${AK3_REPO:-https://github.com/Sanders-Revived/AnyKernel3.git}"
 AK3_BRANCH="${AK3_BRANCH:-sanders}"
 AK3_SUPPORTED_VERSIONS="${AK3_SUPPORTED_VERSIONS:-16 - 99}"
 
-KSU_SETUP_URL="${KSU_SETUP_URL:-https://raw.githubusercontent.com/backslashxx/KernelSU/master/kernel/setup.sh}"
-KSU_DIR="$ROOT_DIR/KernelSU"
 WITH_KSU="${WITH_KSU:-0}"
-KSU_REF="${KSU_REF:-master}"
 WITH_OC="${WITH_OC:-1}"
 
 HOSTCC="${HOSTCC:-cc}"
@@ -49,7 +46,7 @@ usage() {
     cat <<EOF
 Usage: ./build.sh [options]
 
-  --ksu             Build with Backslash KernelSU
+  --ksu             Build with BakaSU and manual hooks
   --no-ksu          Build without KernelSU (default)
   --oc              Build with the 725MHz GPU operating point (default)
   --no-oc           Build with the stock GPU frequency table
@@ -60,7 +57,7 @@ Usage: ./build.sh [options]
   -h, --help        Show this help
 
 Useful variables: TC_DIR, DTBTOOL_DIR, DTBTOOL_BIN, DTC_BIN,
-DTBTOOL_REF, AK3_SUPPORTED_VERSIONS, KSU_REF, KSU_SETUP_URL and JOBS.
+DTBTOOL_REF, AK3_SUPPORTED_VERSIONS and JOBS.
 EOF
 }
 
@@ -98,13 +95,6 @@ setup_toolchain() {
 
     [[ -x "$TC_DIR/bin/clang" ]] || die "clang not found in $TC_DIR/bin"
     export PATH="$TC_DIR/bin:$PATH"
-}
-
-setup_ksu() {
-    command -v curl >/dev/null || die "curl not found"
-    printf '[*] Setting up Backslash KernelSU (%s)\n' "$KSU_REF"
-    curl -fsSL "$KSU_SETUP_URL" | bash -s -- "$KSU_REF"
-    [[ -d "$KSU_DIR/kernel" ]] || die "KernelSU setup did not create $KSU_DIR/kernel"
 }
 
 setup_dtbtool() {
@@ -159,18 +149,13 @@ regen_defconfig() {
 }
 
 configure_kernel() {
-    kernel_make "$DEFCONFIG"
+    local config_targets=("$DEFCONFIG")
 
     if [[ "$WITH_KSU" == 1 ]]; then
-        ./scripts/config --file "$OUT_DIR/.config" \
-            --enable CONFIG_KSU \
-            --enable CONFIG_KSU_TAMPER_SYSCALL_TABLE \
-            --enable CONFIG_KSU_LSM_SECURITY_HOOKS \
-            --disable CONFIG_KSU_HACK_ARM64_BRANCH_LINK \
-            --disable CONFIG_KSU_KPROBES_KSUD
-    else
-        ./scripts/config --file "$OUT_DIR/.config" --disable CONFIG_KSU
+        config_targets+=(ksu.config)
     fi
+
+    kernel_make "${config_targets[@]}"
 
     if [[ "$WITH_OC" == 1 ]]; then
         ./scripts/config --file "$OUT_DIR/.config" --enable CONFIG_MSM8953_GPU_725MHZ
@@ -234,7 +219,7 @@ package_kernel() {
     local commit zip_name zip_path
     commit="$(git rev-parse --short=8 HEAD 2>/dev/null || printf 'local')"
     zip_name="Aurora-Kernel-${DEVICE}-$(date '+%Y%m%d-%H%M')-${commit}"
-    [[ "$WITH_KSU" == 1 ]] && zip_name+="-KernelSU-Backslash-$(printf '%s' "$KSU_REF" | tr '/ ' '__')"
+    [[ "$WITH_KSU" == 1 ]] && zip_name+="-BakaSU"
     [[ "$WITH_KSU" == 0 ]] && zip_name+="-NoKSU"
     [[ "$WITH_OC" == 1 ]] && zip_name+="-OC"
     [[ "$WITH_OC" == 0 ]] && zip_name+="-NoOC"
@@ -263,12 +248,6 @@ package_kernel() {
 }
 
 cleanup() {
-    if [[ "$WITH_KSU" == 1 ]]; then
-        rm -f drivers/kernelsu
-        sed -i '/obj-$(CONFIG_KSU) += kernelsu\//d' drivers/Makefile
-        sed -i '${/^$/d;}' drivers/Makefile
-        sed -i '/source "drivers\/kernelsu\/Kconfig"/d' drivers/Kconfig
-    fi
     if [[ -d "$AK3_DIR" ]]; then
         rm -rf "$AK3_DIR"
     fi
@@ -290,7 +269,6 @@ SECONDS=0
 printf '[*] Building %s (%s, KSU=%s, OC=%s)\n' \
     "$DEVICE_NAME" "$DEFCONFIG" "$WITH_KSU" "$WITH_OC"
 setup_toolchain
-[[ "$WITH_KSU" == 0 ]] || setup_ksu
 mkdir -p "$OUT_DIR"
 setup_dtbtool
 configure_kernel

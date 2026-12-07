@@ -129,6 +129,4 @@ out/
 tc/
 /tools/dtbtool/
 
-KernelSU/
-drivers/kernelsu
 *.zip
