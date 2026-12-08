@@ -577,7 +577,7 @@ retry_dn:
 			continue;
 		}
 
-		if (!file_keep_isize(inode) &&
+		if (!file_keep_isize(inode) && !file_is_verity(inode) &&
 			(i_size_read(inode) <= ((loff_t)start << PAGE_SHIFT)))
 			f2fs_i_size_write(inode,
 				(loff_t)(start + 1) << PAGE_SHIFT);
