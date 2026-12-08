@@ -1902,6 +1902,11 @@ static int f2fs_ioc_start_atomic_write(struct file *filp)
 
 	inode_lock(inode);
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+
 	if (f2fs_is_atomic_file(inode)) {
 		if (is_inode_flag_set(inode, FI_ATOMIC_REVOKE_REQUEST))
 			ret = -EINVAL;
@@ -1966,6 +1971,11 @@ static int f2fs_ioc_commit_atomic_write(struct file *filp)
 
 	inode_lock(inode);
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EOPNOTSUPP;
+		goto err_out;
+	}
+
 	if (f2fs_is_volatile_file(inode)) {
 		ret = -EINVAL;
 		goto err_out;
@@ -2009,6 +2019,11 @@ static int f2fs_ioc_start_volatile_write(struct file *filp)
 
 	inode_lock(inode);
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+
 	if (f2fs_is_volatile_file(inode))
 		goto out;
 
@@ -2040,6 +2055,11 @@ static int f2fs_ioc_release_volatile_write(struct file *filp)
 		return ret;
 
 	inode_lock(inode);
+
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
 
 	if (!f2fs_is_volatile_file(inode))
 		goto out;
@@ -2404,6 +2424,11 @@ static int f2fs_defragment_range(struct f2fs_sb_info *sbi,
 	f2fs_balance_fs(sbi, true);
 
 	inode_lock(inode);
+
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
 
 	/* writeback all dirty pages in the range */
 	err = filemap_write_and_wait_range(inode->i_mapping, range->start,
@@ -2841,6 +2866,11 @@ static int f2fs_ioc_set_pin_file(struct file *filp, unsigned long arg)
 
 	inode_lock(inode);
 
+	if (IS_VERITY(inode) || f2fs_verity_in_progress(inode)) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+
 	if (f2fs_should_update_outplace(inode, NULL)) {
 		ret = -EINVAL;
 		goto out;
@@ -2946,9 +2976,9 @@ static int f2fs_ioc_enable_verity(struct file *filp, unsigned long arg)
 	f2fs_update_time(F2FS_I_SB(inode), REQ_TIME);
 
 	if (!f2fs_sb_has_verity(F2FS_I_SB(inode))) {
-		f2fs_warn(F2FS_I_SB(inode),
-			  "Can't enable fs-verity on inode %lu: the verity feature is not enabled on this filesystem.\n",
-			  inode->i_ino);
+		printk_ratelimited(
+			KERN_WARNING "F2FS-fs (%s): Can't enable fs-verity on inode %lu: the verity feature is not enabled on this filesystem\n",
+			F2FS_I_SB(inode)->sb->s_id, inode->i_ino);
 		return -EOPNOTSUPP;
 	}
 
