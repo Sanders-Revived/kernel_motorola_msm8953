@@ -5156,10 +5156,14 @@ static struct cgroup *cgroup_create(struct cgroup *parent, const char *name,
 	cgrp->root = root;
 	cgrp->level = level;
 
-	if (cgrp->root == &cgrp_dfl_root) {
-		ret = cgroup_bpf_inherit(cgrp);
+	if (cgroup_on_dfl(cgrp)) {
+		ret = psi_cgroup_alloc(cgrp);
 		if (ret)
 			goto out_kernfs_remove;
+
+		ret = cgroup_bpf_inherit(cgrp);
+		if (ret)
+			goto out_free_psi;
 	}
 
 	/*
@@ -5216,16 +5220,13 @@ static struct cgroup *cgroup_create(struct cgroup *parent, const char *name,
 	if (!cgroup_on_dfl(cgrp))
 		cgrp->subtree_control = cgroup_control(cgrp);
 
-	if (cgroup_on_dfl(cgrp)) {
-		ret = psi_cgroup_alloc(cgrp);
-		if (ret)
-			goto out_kernfs_remove;
-	}
-
 	cgroup_propagate_control(cgrp);
 
 	return cgrp;
 
+out_free_psi:
+	if (cgroup_on_dfl(cgrp))
+		psi_cgroup_free(cgrp);
 out_kernfs_remove:
 	kernfs_remove(cgrp->kn);
 out_cancel_ref:
