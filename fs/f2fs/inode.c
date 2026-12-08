@@ -283,6 +283,14 @@ static bool sanity_check_inode(struct inode *inode, struct page *node_page)
 		return false;
 	}
 
+	if (file_is_verity(inode) &&
+			(!f2fs_sb_has_verity(sbi) || !S_ISREG(inode->i_mode))) {
+		set_sbi_flag(sbi, SBI_NEED_FSCK);
+		f2fs_warn(sbi, "%s: inode (ino=%lx, mode=%u) has invalid verity flag, run fsck to fix",
+			  __func__, inode->i_ino, inode->i_mode);
+		return false;
+	}
+
 	return true;
 }
 
