@@ -192,6 +192,7 @@ static void group_init(struct psi_group *group)
 	mutex_init(&group->avgs_lock);
 	/* Init trigger-related members */
 	atomic_set(&group->poll_scheduled, 0);
+	mutex_init(&group->poll_lock);
 	mutex_init(&group->trigger_lock);
 	INIT_LIST_HEAD(&group->triggers);
 	memset(group->nr_triggers, 0, sizeof(group->nr_triggers));
@@ -1118,6 +1119,7 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 	init_waitqueue_head(&t->event_wait);
 	t->pending_event = false;
 
+	mutex_lock(&group->poll_lock);
 	mutex_lock(&group->trigger_lock);
 
 	if (!rcu_access_pointer(group->poll_kworker)) {
@@ -1130,6 +1132,7 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 		if (IS_ERR(kworker)) {
 			kfree(t);
 			mutex_unlock(&group->trigger_lock);
+			mutex_unlock(&group->poll_lock);
 			return ERR_CAST(kworker);
 		}
 		sched_setscheduler_nocheck(kworker->task, SCHED_FIFO, &param);
@@ -1145,6 +1148,7 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 	group->poll_states |= (1 << t->state);
 
 	mutex_unlock(&group->trigger_lock);
+	mutex_unlock(&group->poll_lock);
 
 	return t;
 }
@@ -1169,6 +1173,7 @@ void psi_trigger_destroy(struct psi_trigger *t)
 	 */
 	wake_up_pollfree(&t->event_wait);
 
+	mutex_lock(&group->poll_lock);
 	mutex_lock(&group->trigger_lock);
 
 	if (!list_empty(&t->node)) {
@@ -1196,6 +1201,9 @@ void psi_trigger_destroy(struct psi_trigger *t)
 
 	mutex_unlock(&group->trigger_lock);
 
+	if (!kworker_to_destroy)
+		mutex_unlock(&group->poll_lock);
+
 	/*
 	 * Wait for psi_schedule_poll_work RCU to complete its read-side
 	 * critical section before destroying the trigger and optionally the
@@ -1217,6 +1225,7 @@ void psi_trigger_destroy(struct psi_trigger *t)
 		atomic_set(&group->poll_scheduled, 0);
 
 		kthread_destroy_worker(kworker_to_destroy);
+		mutex_unlock(&group->poll_lock);
 	}
 	kfree(t);
 }

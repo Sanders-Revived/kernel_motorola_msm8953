@@ -156,6 +156,8 @@ struct psi_group {
 	atomic_t poll_scheduled;
 	struct kthread_worker __rcu *poll_kworker;
 	struct kthread_delayed_work poll_work;
+	/* Serializes poll_kworker and poll_work creation/destruction */
+	struct mutex poll_lock;
 
 	/* Protects data used by the monitor */
 	struct mutex trigger_lock;
