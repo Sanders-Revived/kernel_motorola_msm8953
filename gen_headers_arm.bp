@@ -8,6 +8,8 @@ gen_headers_srcs_arm = [
     "arch/arm/tools/syscall.tbl",
     "include/uapi/**/*.h",
     "arch/arm/include/uapi/**/*.h",
+    "techpack/*/include/uapi/*/**/*.h",
+    "drivers/staging/android/uapi/*.h",
 ]
 
 gen_headers_exclude_srcs_arm = [
@@ -999,6 +1001,8 @@ genrule {
         "--gen_dir $(genDir) " +
         "--arch_asm_kbuild $(location arch/arm/include/uapi/asm/Kbuild) " +
         "--arch_include_uapi $(locations arch/arm/include/uapi/**/*.h) " +
+        "--techpack_include_uapi $(locations techpack/*/include/uapi/*/**/*.h) " +
+        "--staging_android_uapi $(locations drivers/staging/android/uapi/*.h) " +
         "--asm_generic_kbuild $(location include/uapi/asm-generic/Kbuild.asm) " +
         "blueprints " +
         "# $(in)",
@@ -1026,6 +1030,8 @@ genrule {
         "--gen_dir $(genDir) " +
         "--arch_asm_kbuild $(location arch/arm/include/uapi/asm/Kbuild) " +
         "--arch_include_uapi $(locations arch/arm/include/uapi/**/*.h) " +
+        "--techpack_include_uapi $(locations techpack/*/include/uapi/*/**/*.h) " +
+        "--staging_android_uapi $(locations drivers/staging/android/uapi/*.h) " +
         "--asm_generic_kbuild $(location include/uapi/asm-generic/Kbuild.asm) " +
         "headers " +
         "--old_gen_headers_bp $(location gen_headers_arm.bp) " +

@@ -25,6 +25,8 @@ import re
 import subprocess
 import sys
 
+STAGING_ANDROID_UAPI_HEADERS = {'ion.h', 'msm_ion.h'}
+
 
 def gen_version_h(verbose, gen_dir, version_makefile):
   """Generate linux/version.h
@@ -310,7 +312,8 @@ def gen_arch_headers(
   return error_count
 
 
-def run_headers_install(verbose, gen_dir, headers_install, unifdef, prefix, h):
+def run_headers_install(verbose, gen_dir, headers_install, unifdef, prefix, h,
+                        out_rel=None):
   """Process a header through the headers_install script.
 
   The headers_install script does some processing of a header so that it is
@@ -336,7 +339,9 @@ def run_headers_install(verbose, gen_dir, headers_install, unifdef, prefix, h):
     print('error: expected prefix [%s] on header [%s]' % (prefix, h))
     return False
 
-  out_h = os.path.join(gen_dir, h[len(prefix):])
+  if out_rel is None:
+    out_rel = h[len(prefix):]
+  out_h = os.path.join(gen_dir, out_rel)
   (out_h_dirname, out_h_basename) = os.path.split(out_h)
   h_dirname = os.path.dirname(h)
 
@@ -559,7 +564,8 @@ def scan_no_export_headers(verbose, module_dir, prefix):
 
 def gen_blueprints(
     verbose, header_arch, gen_dir, arch_asm_kbuild, asm_generic_kbuild, module_dir,
-    rel_arch_asm_kbuild, rel_asm_generic_kbuild, arch_include_uapi, techpack_include_uapi):
+    rel_arch_asm_kbuild, rel_asm_generic_kbuild, arch_include_uapi,
+    techpack_include_uapi, staging_android_uapi):
   """Generate a blueprints file containing modules that invoke this script.
 
   This function generates a blueprints file that contains modules that
@@ -602,6 +608,7 @@ def gen_blueprints(
   generic_src = os.path.join(generic_prefix, rel_glob)
   arch_src = os.path.join(arch_prefix, rel_glob)
   techpack_src = os.path.join('techpack/*',generic_prefix, '*',rel_glob)
+  staging_android_uapi_src = 'drivers/staging/android/uapi/*.h'
 
   # Excluded sources, architecture specific.
   exclude_srcs = []
@@ -636,6 +643,10 @@ def gen_blueprints(
       verbose, module_dir, arch_prefix, rel_glob, None, arch_out)
 
   techpack_out = [x.split('include/uapi/')[1] for x in techpack_include_uapi]
+  staging_android_out = [
+      os.path.join('linux', os.path.basename(x))
+      for x in staging_android_uapi
+      if os.path.basename(x) in STAGING_ANDROID_UAPI_HEADERS]
 
   if error_count != 0:
     return error_count
@@ -659,6 +670,8 @@ def gen_blueprints(
 
     f.write('    "%s",\n' % generic_src)
     f.write('    "%s",\n' % arch_src)
+    f.write('    "%s",\n' % techpack_src)
+    f.write('    "%s",\n' % staging_android_uapi_src)
     f.write(']\n')
     f.write('\n')
 
@@ -713,6 +726,13 @@ def gen_blueprints(
       for h in techpack_out:
         f.write('    "%s",\n' % h)
 
+    if staging_android_out:
+      f.write('\n')
+      f.write('    // From %s\n' % staging_android_uapi_src)
+      f.write('\n')
+      for h in staging_android_out:
+        f.write('    "%s",\n' % h)
+
     f.write(']\n')
     f.write('\n')
 
@@ -735,6 +755,8 @@ def gen_blueprints(
     f.write('        "--gen_dir $(genDir) " +\n')
     f.write('        "--arch_asm_kbuild $(location %s) " +\n' % rel_arch_asm_kbuild)
     f.write('        "--arch_include_uapi $(locations %s) " +\n' % arch_src)
+    f.write('        "--techpack_include_uapi $(locations %s) " +\n' % techpack_src)
+    f.write('        "--staging_android_uapi $(locations %s) " +\n' % staging_android_uapi_src)
     f.write('        "--asm_generic_kbuild $(location %s) " +\n' % rel_asm_generic_kbuild)
     f.write('        "blueprints " +\n')
     f.write('        "# $(in)",\n')
@@ -769,6 +791,8 @@ def gen_blueprints(
     f.write('        "--gen_dir $(genDir) " +\n')
     f.write('        "--arch_asm_kbuild $(location %s) " +\n' % rel_arch_asm_kbuild)
     f.write('        "--arch_include_uapi $(locations %s) " +\n' % arch_src)
+    f.write('        "--techpack_include_uapi $(locations %s) " +\n' % techpack_src)
+    f.write('        "--staging_android_uapi $(locations %s) " +\n' % staging_android_uapi_src)
     f.write('        "--asm_generic_kbuild $(location %s) " +\n' % rel_asm_generic_kbuild)
     f.write('        "headers " +\n')
     f.write('        "--old_gen_headers_bp $(location %s) " +\n' % old_gen_headers_bp)
@@ -836,7 +860,7 @@ def gen_headers(
     verbose, header_arch, gen_dir, arch_asm_kbuild, asm_generic_kbuild, module_dir,
     old_gen_headers_bp, new_gen_headers_bp, version_makefile,
     arch_syscall_tool, arch_syscall_tbl, headers_install, unifdef, include_uapi,
-    arch_include_uapi, techpack_include_uapi):
+    arch_include_uapi, techpack_include_uapi, staging_android_uapi):
   """Generate the kernel headers.
 
   This script generates the version.h file, the arch-specific headers including
@@ -900,6 +924,17 @@ def gen_headers(
     if not run_headers_install(
         verbose, gen_dir, headers_install, unifdef,
         techpack_uapi_include_prefix, h):
+      error_count += 1
+
+  staging_android_uapi_prefix = os.path.join(
+      module_dir, 'drivers', 'staging', 'android', 'uapi') + os.sep
+  for h in staging_android_uapi:
+    if os.path.basename(h) not in STAGING_ANDROID_UAPI_HEADERS:
+      continue
+    if not run_headers_install(
+        verbose, gen_dir, headers_install, unifdef,
+        staging_android_uapi_prefix, h,
+        os.path.join('linux', os.path.basename(h))):
       error_count += 1
 
   return error_count
@@ -983,6 +1018,16 @@ def main():
       required=True,
       nargs='*',
       help='The list of arch/<arch>/include/uapi header files.')
+  parser.add_argument(
+      '--techpack_include_uapi',
+      required=True,
+      nargs='*',
+      help='The list of techpack/*/include/uapi header files.')
+  parser.add_argument(
+      '--staging_android_uapi',
+      required=True,
+      nargs='*',
+      help='The list of drivers/staging/android/uapi header files.')
 
   # The modes.
 
@@ -1058,13 +1103,12 @@ def main():
   if args.verbose:
     print('module_dir [%s]' % module_dir)
 
-  techpack_include_uapi = []
-
-
   if args.mode == 'blueprints':
     return gen_blueprints(
         args.verbose, args.header_arch, args.gen_dir, args.arch_asm_kbuild,
-        args.asm_generic_kbuild, module_dir, rel_arch_asm_kbuild, rel_asm_generic_kbuild, args.arch_include_uapi, techpack_include_uapi)
+        args.asm_generic_kbuild, module_dir, rel_arch_asm_kbuild,
+        rel_asm_generic_kbuild, args.arch_include_uapi,
+        args.techpack_include_uapi, args.staging_android_uapi)
 
   if args.mode == 'headers':
     if args.verbose:
@@ -1081,7 +1125,7 @@ def main():
         args.asm_generic_kbuild, module_dir, args.old_gen_headers_bp, args.new_gen_headers_bp,
         args.version_makefile, args.arch_syscall_tool, args.arch_syscall_tbl,
         args.headers_install, args.unifdef, args.include_uapi, args.arch_include_uapi,
-        techpack_include_uapi)
+        args.techpack_include_uapi, args.staging_android_uapi)
 
   print('error: unknown mode: %s' % args.mode)
   return 1
