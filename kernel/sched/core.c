@@ -971,7 +971,11 @@ uclamp_tg_restrict(struct task_struct *p, enum uclamp_id clamp_id)
 		return uc_req;
 
 	uc_max = task_group(p)->uclamp[clamp_id];
-	if (uc_req.value > uc_max.value || !uc_req.user_defined)
+	if (!uc_req.user_defined)
+		return uc_max;
+	if (clamp_id == UCLAMP_MAX && uc_req.value > uc_max.value)
+		return uc_max;
+	if (clamp_id == UCLAMP_MIN && uc_req.value < uc_max.value)
 		return uc_max;
 #endif
 
