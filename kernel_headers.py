@@ -358,16 +358,6 @@ def run_headers_install(verbose, gen_dir, headers_install, unifdef, prefix, h,
     print('error: run_headers_install: cmd %s failed %d' % (cmd, result))
     return False
 
-  # Bionic defines its own POSIX struct sigaction. Its sanitized kernel UAPI
-  # headers call the kernel ABI type __kernel_sigaction to avoid a collision.
-  if out_rel in ('asm-generic/signal.h', 'asm/signal.h'):
-    with open(out_h, 'r') as f:
-      header = f.read()
-    header = header.replace('struct sigaction {',
-                            'struct __kernel_sigaction {')
-    with open(out_h, 'w') as f:
-      f.write(header)
-
   return True
 
 
