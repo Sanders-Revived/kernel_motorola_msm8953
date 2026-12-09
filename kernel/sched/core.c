@@ -5059,7 +5059,7 @@ recheck:
 			return -EINVAL;
 	}
 
-	if (attr->sched_flags & ~(SCHED_FLAG_RESET_ON_FORK))
+	if (attr->sched_flags & ~(SCHED_FLAG_ALL))
 		return -EINVAL;
 
 	/*
@@ -5067,53 +5067,57 @@ recheck:
 	 * 1..MAX_USER_RT_PRIO-1, valid priority for SCHED_NORMAL,
 	 * SCHED_BATCH and SCHED_IDLE is 0.
 	 */
-	if ((p->mm && attr->sched_priority > MAX_USER_RT_PRIO-1) ||
-	    (!p->mm && attr->sched_priority > MAX_RT_PRIO-1))
-		return -EINVAL;
-	if ((dl_policy(policy) && !__checkparam_dl(attr)) ||
-	    (rt_policy(policy) != (attr->sched_priority != 0)))
-		return -EINVAL;
+	if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
+		if ((p->mm && attr->sched_priority > MAX_USER_RT_PRIO-1) ||
+		    (!p->mm && attr->sched_priority > MAX_RT_PRIO-1))
+			return -EINVAL;
+		if ((dl_policy(policy) && !__checkparam_dl(attr)) ||
+		    (rt_policy(policy) != (attr->sched_priority != 0)))
+			return -EINVAL;
+	}
 
 	/*
 	 * Allow unprivileged RT tasks to decrease priority:
 	 */
 	if (user && !capable(CAP_SYS_NICE)) {
-		if (fair_policy(policy)) {
-			if (attr->sched_nice < task_nice(p) &&
-			    !can_nice(p, attr->sched_nice))
+		if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
+			if (fair_policy(policy)) {
+				if (attr->sched_nice < task_nice(p) &&
+				    !can_nice(p, attr->sched_nice))
+					return -EPERM;
+			}
+
+			if (rt_policy(policy)) {
+				unsigned long rlim_rtprio =
+						task_rlimit(p, RLIMIT_RTPRIO);
+
+				/* can't set/change the rt policy */
+				if (policy != p->policy && !rlim_rtprio)
+					return -EPERM;
+
+				/* can't increase priority */
+				if (attr->sched_priority > p->rt_priority &&
+				    attr->sched_priority > rlim_rtprio)
+					return -EPERM;
+			}
+
+			 /*
+			  * Can't set/change SCHED_DEADLINE policy at all for now
+			  * (safest behavior); in the future we would like to allow
+			  * unprivileged DL tasks to increase their relative deadline
+			  * or reduce their runtime (both ways reducing utilization)
+			  */
+			if (dl_policy(policy))
 				return -EPERM;
-		}
 
-		if (rt_policy(policy)) {
-			unsigned long rlim_rtprio =
-					task_rlimit(p, RLIMIT_RTPRIO);
-
-			/* can't set/change the rt policy */
-			if (policy != p->policy && !rlim_rtprio)
-				return -EPERM;
-
-			/* can't increase priority */
-			if (attr->sched_priority > p->rt_priority &&
-			    attr->sched_priority > rlim_rtprio)
-				return -EPERM;
-		}
-
-		 /*
-		  * Can't set/change SCHED_DEADLINE policy at all for now
-		  * (safest behavior); in the future we would like to allow
-		  * unprivileged DL tasks to increase their relative deadline
-		  * or reduce their runtime (both ways reducing utilization)
-		  */
-		if (dl_policy(policy))
-			return -EPERM;
-
-		/*
-		 * Treat SCHED_IDLE as nice 20. Only allow a switch to
-		 * SCHED_NORMAL if the RLIMIT_NICE would normally permit it.
-		 */
-		if (idle_policy(p->policy) && !idle_policy(policy)) {
-			if (!can_nice(p, task_nice(p)))
-				return -EPERM;
+			/*
+			 * Treat SCHED_IDLE as nice 20. Only allow a switch to
+			 * SCHED_NORMAL if the RLIMIT_NICE would normally permit it.
+			 */
+			if (idle_policy(p->policy) && !idle_policy(policy)) {
+				if (!can_nice(p, task_nice(p)))
+					return -EPERM;
+			}
 		}
 
 		/* can't change other user's priorities */
@@ -5160,12 +5164,14 @@ recheck:
 	 * but store a possible modification of reset_on_fork.
 	 */
 	if (unlikely(policy == p->policy)) {
-		if (fair_policy(policy) && attr->sched_nice != task_nice(p))
-			goto change;
-		if (rt_policy(policy) && attr->sched_priority != p->rt_priority)
-			goto change;
-		if (dl_policy(policy) && dl_param_changed(p, attr))
-			goto change;
+		if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
+			if (fair_policy(policy) && attr->sched_nice != task_nice(p))
+				goto change;
+			if (rt_policy(policy) && attr->sched_priority != p->rt_priority)
+				goto change;
+			if (dl_policy(policy) && dl_param_changed(p, attr))
+				goto change;
+		}
 		if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP)
 			goto change;
 
@@ -5218,13 +5224,17 @@ change:
 	 * of a SCHED_DEADLINE task) we need to check if enough bandwidth
 	 * is available.
 	 */
-	if ((dl_policy(policy) || dl_task(p)) && dl_overflow(p, policy, attr)) {
+	if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS) &&
+	    (dl_policy(policy) || dl_task(p)) && dl_overflow(p, policy, attr)) {
 		task_rq_unlock(rq, p, &rf);
 		return -EBUSY;
 	}
 
 	p->sched_reset_on_fork = reset_on_fork;
 	oldprio = p->prio;
+
+	if (attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)
+		newprio = oldprio;
 
 	if (pi) {
 		/*
