@@ -9367,7 +9367,11 @@ static inline void alloc_uclamp_sched_group(struct task_group *tg,
 	for_each_clamp_id(clamp_id) {
 		uclamp_se_set(&tg->uclamp_req[clamp_id],
 			      uclamp_none(clamp_id), false);
-		tg->uclamp[clamp_id] = parent->uclamp[clamp_id];
+		if (clamp_id == UCLAMP_MIN)
+			uclamp_se_set(&tg->uclamp[clamp_id],
+				      uclamp_none(clamp_id), false);
+		else
+			tg->uclamp[clamp_id] = parent->uclamp[clamp_id];
 	}
 #endif
 }
