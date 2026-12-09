@@ -1311,9 +1311,8 @@ submit_bio_retry:
 				bio->bi_iter.bi_sector = (sector_t)cur <<
 					LOG_SECTORS_PER_BLOCK;
 				bio->bi_private = bi_private;
-				bio->bi_opf = REQ_OP_READ;
-				if (f->readahead)
-					bio->bi_opf |= REQ_RAHEAD;
+				bio_set_op_attrs(bio, REQ_OP_READ,
+						 f->readahead ? REQ_RAHEAD : 0);
 				++nr_bios;
 			}
 
