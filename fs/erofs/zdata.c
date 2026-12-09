@@ -7,7 +7,6 @@
 #include "compress.h"
 #include <linux/overflow.h>
 #include <linux/prefetch.h>
-#include <linux/vmalloc.h>
 
 #include <trace/events/erofs.h>
 
@@ -327,8 +326,10 @@ int erofs_try_to_free_all_cached_pages(struct erofs_sb_info *sbi,
 		if (!trylock_page(page))
 			return -EBUSY;
 
-		if (page->mapping != mapping)
+		if (page->mapping != mapping) {
+			unlock_page(page);
 			continue;
+		}
 
 		/* barrier is implied in the following 'unlock_page' */
 		WRITE_ONCE(pcl->compressed_pages[i], NULL);
@@ -858,20 +859,22 @@ static int z_erofs_decompress_pcluster(struct super_block *sb,
 		   mutex_trylock(&z_pagemap_global_lock)) {
 		pages = z_pagemap_global;
 	} else {
-		pages = kmalloc_array(nr_pages, sizeof(struct page *),
+		pages = kvmalloc_array(nr_pages, sizeof(struct page *),
 				       GFP_KERNEL);
-
-		if (!pages) 
-			pages = vmalloc(nr_pages * sizeof(struct page *));
-
-		if (!pages && nr_pages > Z_EROFS_VMAP_GLOBAL_PAGES)
-			pages = kmalloc_array(nr_pages, sizeof(struct page *),
-				       __GFP_NOFAIL);
 
 		/* fallback to global pagemap for the lowmem scenario */
 		if (!pages) {
-			mutex_lock(&z_pagemap_global_lock);
-			pages = z_pagemap_global;
+			if (nr_pages <= Z_EROFS_VMAP_GLOBAL_PAGES) {
+				mutex_lock(&z_pagemap_global_lock);
+				pages = z_pagemap_global;
+			} else {
+				do {
+					cond_resched();
+					pages = kvmalloc_array(nr_pages,
+							sizeof(struct page *),
+							GFP_KERNEL);
+				} while (!pages);
+			}
 		}
 	}
 
@@ -1186,7 +1189,7 @@ jobqueue_init(struct super_block *sb,
 	struct z_erofs_decompressqueue *q;
 
 	if (fg && !*fg) {
-		q = kzalloc(sizeof(*q), GFP_KERNEL | __GFP_NOWARN);
+		q = kvzalloc(sizeof(*q), GFP_KERNEL | __GFP_NOWARN);
 		if (!q) {
 			*fg = true;
 			goto fg_out;
