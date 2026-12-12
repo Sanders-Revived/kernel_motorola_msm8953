@@ -10120,12 +10120,36 @@ capacity_from_percent(char *buf)
 	return req;
 }
 
+/*
+ * The uclamp tunables belong to the CPU controller (cpu.uclamp.*), whose css
+ * is the task_group itself.
+ *
+ * The cpuset controller exposes aliases of them (uclamp.*). Its css is a
+ * 'struct cpuset', not a 'struct task_group', so it must never be passed to
+ * css_tg(). Resolve the CPU controller css of the same cgroup instead.
+ *
+ * Must be called under rcu_read_lock() or cgroup_mutex. Returns NULL if the
+ * cgroup has no CPU controller css.
+ */
+static struct cgroup_subsys_state *
+uclamp_cpu_css(struct cgroup_subsys_state *css)
+{
+	if (css->ss->id == cpu_cgrp_id)
+		return css;
+
+	return rcu_dereference_check(css->cgroup->subsys[cpu_cgrp_id],
+				     rcu_read_lock_held() ||
+				     lockdep_is_held(&cgroup_mutex));
+}
+
 static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 				size_t nbytes, loff_t off,
 				enum uclamp_id clamp_id)
 {
 	struct uclamp_request req;
+	struct cgroup_subsys_state *css;
 	struct task_group *tg;
+	ssize_t ret = nbytes;
 
 	req = capacity_from_percent(buf);
 	if (req.ret)
@@ -10136,7 +10160,13 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 	mutex_lock(&uclamp_mutex);
 	rcu_read_lock();
 
-	tg = css_tg(of_css(of));
+	css = uclamp_cpu_css(of_css(of));
+	if (!css) {
+		ret = -ENODEV;
+		goto unlock;
+	}
+
+	tg = css_tg(css);
 	if (tg->uclamp_req[clamp_id].value != req.util)
 		uclamp_se_set(&tg->uclamp_req[clamp_id], req.util, false);
 
@@ -10147,12 +10177,13 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 	tg->uclamp_pct[clamp_id] = req.percent;
 
 	/* Update effective clamps to track the most restrictive value */
-	cpu_util_update_eff(of_css(of));
+	cpu_util_update_eff(css);
 
+unlock:
 	rcu_read_unlock();
 	mutex_unlock(&uclamp_mutex);
 
-	return nbytes;
+	return ret;
 }
 
 static ssize_t cpu_uclamp_min_write(struct kernfs_open_file *of,
@@ -10169,81 +10200,123 @@ static ssize_t cpu_uclamp_max_write(struct kernfs_open_file *of,
 	return cpu_uclamp_write(of, buf, nbytes, off, UCLAMP_MAX);
 }
 
-static inline void cpu_uclamp_print(struct seq_file *sf,
-				    enum uclamp_id clamp_id)
+static inline int cpu_uclamp_print(struct seq_file *sf,
+				   enum uclamp_id clamp_id)
 {
+	struct cgroup_subsys_state *css;
 	struct task_group *tg;
 	u64 util_clamp;
 	u64 percent;
 	u32 rem;
+	int ret = 0;
 
+	/*
+	 * Read the whole group state from under the same RCU read section:
+	 * the css behind the seq_file may not be the task group's own one.
+	 */
 	rcu_read_lock();
-	tg = css_tg(seq_css(sf));
+	css = uclamp_cpu_css(seq_css(sf));
+	if (!css) {
+		ret = -ENODEV;
+		goto out;
+	}
+
+	tg = css_tg(css);
 	util_clamp = tg->uclamp_req[clamp_id].value;
+	percent = tg->uclamp_pct[clamp_id];
+out:
 	rcu_read_unlock();
+
+	if (ret)
+		return ret;
 
 	if (util_clamp == SCHED_CAPACITY_SCALE) {
 		seq_puts(sf, "max\n");
-		return;
+		return 0;
 	}
 
-	percent = tg->uclamp_pct[clamp_id];
 	percent = div_u64_rem(percent, POW10(UCLAMP_PERCENT_SHIFT), &rem);
 	seq_printf(sf, "%llu.%0*u\n", percent, UCLAMP_PERCENT_SHIFT, rem);
+
+	return 0;
 }
 
 static int cpu_uclamp_min_show(struct seq_file *sf, void *v)
 {
-	cpu_uclamp_print(sf, UCLAMP_MIN);
-	return 0;
+	return cpu_uclamp_print(sf, UCLAMP_MIN);
 }
 
 static int cpu_uclamp_max_show(struct seq_file *sf, void *v)
 {
-	cpu_uclamp_print(sf, UCLAMP_MAX);
-	return 0;
+	return cpu_uclamp_print(sf, UCLAMP_MAX);
 }
 
 static int cpu_uclamp_ls_write_u64(struct cgroup_subsys_state *css,
 				   struct cftype *cftype, u64 ls)
 {
-	struct task_group *tg;
+	int ret = 0;
 
 	if (ls > 1)
 		return -EINVAL;
-	tg = css_tg(css);
-	tg->latency_sensitive = (unsigned int) ls;
 
-	return 0;
+	rcu_read_lock();
+	css = uclamp_cpu_css(css);
+	if (css)
+		WRITE_ONCE(css_tg(css)->latency_sensitive, (unsigned int) ls);
+	else
+		ret = -ENODEV;
+	rcu_read_unlock();
+
+	return ret;
 }
 
 static u64 cpu_uclamp_ls_read_u64(struct cgroup_subsys_state *css,
 				  struct cftype *cft)
 {
-	struct task_group *tg = css_tg(css);
+	struct task_group *tg;
+	u64 ls = 0;
 
-	return (u64) tg->latency_sensitive;
+	rcu_read_lock();
+	tg = css_tg(uclamp_cpu_css(css));
+	if (tg)
+		ls = (u64) READ_ONCE(tg->latency_sensitive);
+	rcu_read_unlock();
+
+	return ls;
 }
 
 static int cpu_uclamp_boost_write_u64(struct cgroup_subsys_state *css,
 				   struct cftype *cftype, u64 boosted)
 {
-	struct task_group *tg;
+	int ret = 0;
 
 	if (boosted > 1)
 		return -EINVAL;
-	tg = css_tg(css);
-	tg->boosted = (unsigned int) boosted;
 
-	return 0;
+	rcu_read_lock();
+	css = uclamp_cpu_css(css);
+	if (css)
+		WRITE_ONCE(css_tg(css)->boosted, (unsigned int) boosted);
+	else
+		ret = -ENODEV;
+	rcu_read_unlock();
+
+	return ret;
 }
 
 static u64 cpu_uclamp_boost_read_u64(struct cgroup_subsys_state *css,
 				  struct cftype *cft)
 {
-	struct task_group *tg = css_tg(css);
+	struct task_group *tg;
+	u64 boosted = 0;
 
-	return (u64) tg->boosted;
+	rcu_read_lock();
+	tg = css_tg(uclamp_cpu_css(css));
+	if (tg)
+		boosted = (u64) READ_ONCE(tg->boosted);
+	rcu_read_unlock();
+
+	return boosted;
 }
 
 /* Wrappers for the above {read, write, show} functions */
@@ -10617,6 +10690,32 @@ static struct cftype cpu_files[] = {
 		.name = "rt_period_us",
 		.read_u64 = cpu_rt_period_read_uint,
 		.write_u64 = cpu_rt_period_write_uint,
+	},
+#endif
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	{
+		.name = "cpu.uclamp.min",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.seq_show = cpu_uclamp_min_show,
+		.write = cpu_uclamp_min_write,
+	},
+	{
+		.name = "cpu.uclamp.max",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.seq_show = cpu_uclamp_max_show,
+		.write = cpu_uclamp_max_write,
+	},
+	{
+		.name = "cpu.uclamp.latency_sensitive",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.read_u64 = cpu_uclamp_ls_read_u64,
+		.write_u64 = cpu_uclamp_ls_write_u64,
+	},
+	{
+		.name = "cpu.uclamp.boosted",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.read_u64 = cpu_uclamp_boost_read_u64,
+		.write_u64 = cpu_uclamp_boost_write_u64,
 	},
 #endif
 	{ }	/* terminate */

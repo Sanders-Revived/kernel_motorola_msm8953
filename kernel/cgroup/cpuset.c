@@ -1862,6 +1862,11 @@ static s64 cpuset_read_s64(struct cgroup_subsys_state *css, struct cftype *cft)
 }
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
+/*
+ * Aliases of the CPU controller's cpu.uclamp.{min,max,latency_sensitive,
+ * boosted} tunables. They operate on the CPU controller's task group of the
+ * same cgroup; the sched code resolves it from the cpuset css passed here.
+ */
 int cpu_uclamp_min_show_wrapper(struct seq_file *sf, void *v);
 int cpu_uclamp_max_show_wrapper(struct seq_file *sf, void *v);
 
