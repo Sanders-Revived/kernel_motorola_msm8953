@@ -618,6 +618,13 @@ static int cpr4_apss_read_fuse_data(struct cpr3_regulator *vreg)
 		return rc;
 	}
 
+	if (soc_revision == MSM8953_SOC_ID
+			&& IS_ENABLED(CONFIG_MSM8953_CPU_2208MHZ)) {
+		cpr3_info(vreg, "speed bin fuse %llu overridden with 7 (SDM626 plan)\n",
+				fuse->speed_bin);
+		fuse->speed_bin = 7;
+	}
+
 	rc = cpr3_read_fuse_param(base, msm8953_cpr_fusing_rev_param,
 				&fuse->cpr_fusing_rev);
 	if (rc) {

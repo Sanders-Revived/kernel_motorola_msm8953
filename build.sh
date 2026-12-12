@@ -52,8 +52,9 @@ Usage: ./build.sh [options]
   --susfs           Build with BakaSU and SUSFS v2.4 inline hooks
   --no-ksu          Build without KernelSU (default)
   --no-susfs        Disable SUSFS when using BakaSU
-  --oc              Build with the 725MHz GPU operating point (default)
-  --no-oc           Build with the stock GPU frequency table
+  --oc              Build with the 725MHz GPU operating point and the 2208MHz
+                    CPU frequency plan from Snapdragon 626 (default)
+  --no-oc           Build with the stock GPU and CPU frequency tables
   --clean           Remove out/ before building
   --jobs=N          Use N parallel jobs
   --regen           Regenerate the minimal defconfig
@@ -186,8 +187,10 @@ configure_kernel() {
 
     if [[ "$WITH_OC" == 1 ]]; then
         ./scripts/config --file "$OUT_DIR/.config" --enable CONFIG_MSM8953_GPU_725MHZ
+        ./scripts/config --file "$OUT_DIR/.config" --enable CONFIG_MSM8953_CPU_2208MHZ
     else
         ./scripts/config --file "$OUT_DIR/.config" --disable CONFIG_MSM8953_GPU_725MHZ
+        ./scripts/config --file "$OUT_DIR/.config" --disable CONFIG_MSM8953_CPU_2208MHZ
     fi
 
     kernel_make olddefconfig

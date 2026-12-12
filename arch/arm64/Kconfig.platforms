@@ -177,6 +177,17 @@ config MSM8953_GPU_725MHZ
 	  of the stock 650MHz msm8953 GPU table. Say 'N' to keep the
 	  stock maximum.
 
+config MSM8953_CPU_2208MHZ
+	bool "MSM8953: Snapdragon 626 CPU frequency plan (2208MHz max)"
+	depends on ARCH_MSM8953
+	default n
+	help
+	  Uses the Snapdragon 626 (speed bin 7) CPU frequency plan from
+	  the device tree instead of the one selected by the fused speed
+	  bin. This adds the 2150MHz and 2208MHz operating points on top
+	  of the stock 2016MHz msm8953 maximum, together with the matching
+	  voltage corners. Say 'N' to keep the stock maximum.
+
 config ARCH_MSM8937
 	bool "Enable Support for Qualcomm Technologies Inc. MSM8937"
 	depends on ARCH_QCOM

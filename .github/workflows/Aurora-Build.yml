@@ -106,5 +106,5 @@ jobs:
             🌿 Branch: ${{ inputs.branch }}
             📦 Variant: ${{ matrix.label }}
             🛡 KSU: ${{ matrix.with_ksu == '1' && 'with KSU' || 'without KSU' }} (${{ inputs.ksu_ref }})
-            ⚡ GPU: ${{ matrix.with_oc == '1' && '725MHz OC' || 'stock' }}
+            ⚡ OC: ${{ matrix.with_oc == '1' && 'GPU 725MHz + CPU 2208MHz' || 'stock' }}
             ⏱ Build time: ${{ env.BUILD_DURATION }}

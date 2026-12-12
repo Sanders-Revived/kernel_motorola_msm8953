@@ -806,6 +806,12 @@ static int clock_cpu_probe(struct platform_device *pdev)
 
 	get_speed_bin(pdev, &speed_bin, &version);
 
+#ifdef CONFIG_MSM8953_CPU_2208MHZ
+	dev_info(&pdev->dev, "Speed bin %d overridden with 7 (SDM626 plan)\n",
+								speed_bin);
+	speed_bin = 7;
+#endif
+
 	rc = cpu_parse_devicetree(pdev);
 	if (rc)
 		return rc;
