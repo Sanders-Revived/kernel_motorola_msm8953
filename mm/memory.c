@@ -2901,6 +2901,14 @@ int do_swap_page(struct fault_env *fe, pte_t orig_pte)
 		__lru_cache_add_active_or_unevictable(page, fe->vma_flags);
 	}
 
+#if defined(CONFIG_LRU_GEN) && defined(CONFIG_SWAP)
+	{
+		void *shadow = swap_lru_gen_refault(entry);
+
+		if (shadow)
+			workingset_refault(page, shadow);
+	}
+#endif
 	swap_free(entry);
 	if (mem_cgroup_swap_full(page) ||
 	    (fe->vma_flags & VM_LOCKED) || PageMlocked(page))

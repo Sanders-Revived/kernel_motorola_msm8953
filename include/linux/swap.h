@@ -216,6 +216,9 @@ struct swap_info_struct {
 	signed char	type;		/* strange name for an index */
 	unsigned int	max;		/* extent of the swap_map */
 	unsigned char *swap_map;	/* vmalloc'ed array of usage counts */
+#ifdef CONFIG_LRU_GEN
+	void **lru_gen_shadows;	/* shadow entries for anonymous refaults */
+#endif
 	struct swap_cluster_info *cluster_info; /* cluster info. Only for SSD */
 	struct swap_cluster_list free_clusters; /* free clusters list */
 	unsigned int lowest_bit;	/* index of first free in swap_map */
@@ -256,6 +259,9 @@ struct swap_info_struct {
 /* linux/mm/workingset.c */
 void *workingset_eviction(struct address_space *mapping, struct page *page);
 void workingset_refault(struct page *page, void *shadow);
+#ifdef CONFIG_LRU_GEN
+void *lru_gen_swapout(struct page *page);
+#endif
 void workingset_activation(struct page *page);
 void workingset_update_node(struct radix_tree_node *node, void *private);
 
@@ -332,6 +338,10 @@ extern int kswapd_run(int nid);
 extern void kswapd_stop(int nid);
 
 #ifdef CONFIG_SWAP
+#ifdef CONFIG_LRU_GEN
+void swap_lru_gen_record(swp_entry_t entry, void *shadow);
+void *swap_lru_gen_refault(swp_entry_t entry);
+#endif
 /* linux/mm/page_io.c */
 extern int swap_readpage(struct page *);
 extern int swap_writepage(struct page *page, struct writeback_control *wbc);

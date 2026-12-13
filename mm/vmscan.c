@@ -732,6 +732,9 @@ static int __remove_mapping(struct address_space *mapping, struct page *page,
 
 	if (PageSwapCache(page)) {
 		swp_entry_t swap = { .val = page_private(page) };
+#if defined(CONFIG_LRU_GEN) && defined(CONFIG_SWAP)
+		swap_lru_gen_record(swap, lru_gen_swapout(page));
+#endif
 		mem_cgroup_swapout(page, swap);
 		__delete_from_swap_cache(page);
 		spin_unlock_irqrestore(&mapping->tree_lock, flags);

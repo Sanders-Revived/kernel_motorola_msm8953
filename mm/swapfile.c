@@ -685,6 +685,9 @@ checks:
 		spin_unlock(&swap_avail_lock);
 	}
 	si->swap_map[offset] = usage;
+#ifdef CONFIG_LRU_GEN
+	WRITE_ONCE(si->lru_gen_shadows[offset], NULL);
+#endif
 	inc_cluster_info_page(si, si->cluster_info, offset);
 	unlock_cluster(ci);
 	si->cluster_next = offset + 1;
@@ -876,6 +879,26 @@ out:
 	return NULL;
 }
 
+#ifdef CONFIG_LRU_GEN
+void swap_lru_gen_record(swp_entry_t entry, void *shadow)
+{
+	struct swap_info_struct *p = _swap_info_get(entry);
+
+	if (p && p->lru_gen_shadows)
+		WRITE_ONCE(p->lru_gen_shadows[swp_offset(entry)], shadow);
+}
+
+void *swap_lru_gen_refault(swp_entry_t entry)
+{
+	struct swap_info_struct *p = _swap_info_get(entry);
+
+	if (!p || !p->lru_gen_shadows)
+		return NULL;
+
+	return xchg(&p->lru_gen_shadows[swp_offset(entry)], NULL);
+}
+#endif
+
 static struct swap_info_struct *swap_info_get(swp_entry_t entry)
 {
 	struct swap_info_struct *p;
@@ -945,6 +968,9 @@ lock_swap_info:
 	/* free if no reference */
 	if (!usage) {
 		VM_BUG_ON(!swap_info_locked);
+#ifdef CONFIG_LRU_GEN
+		WRITE_ONCE(p->lru_gen_shadows[offset], NULL);
+#endif
 		mem_cgroup_uncharge_swap(entry);
 		ci = lock_cluster(p, offset);
 		dec_cluster_info_page(p, p->cluster_info, offset);
@@ -2010,6 +2036,9 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 {
 	struct swap_info_struct *p = NULL;
 	unsigned char *swap_map;
+#ifdef CONFIG_LRU_GEN
+	void **lru_gen_shadows;
+#endif
 	struct swap_cluster_info *cluster_info;
 	unsigned long *frontswap_map;
 	struct file *swap_file, *victim;
@@ -2113,6 +2142,10 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	p->max = 0;
 	swap_map = p->swap_map;
 	p->swap_map = NULL;
+#ifdef CONFIG_LRU_GEN
+	lru_gen_shadows = p->lru_gen_shadows;
+	p->lru_gen_shadows = NULL;
+#endif
 	cluster_info = p->cluster_info;
 	p->cluster_info = NULL;
 	frontswap_map = frontswap_map_get(p);
@@ -2124,6 +2157,9 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	free_percpu(p->percpu_cluster);
 	p->percpu_cluster = NULL;
 	vfree(swap_map);
+#ifdef CONFIG_LRU_GEN
+	kvfree(lru_gen_shadows);
+#endif
 	vfree(cluster_info);
 	vfree(frontswap_map);
 	/* Destroy swap account information */
@@ -2651,6 +2687,14 @@ SYSCALL_DEFINE2(swapon, const char __user *, specialfile, int, swap_flags)
 		error = -ENOMEM;
 		goto bad_swap_unlock_inode;
 	}
+#ifdef CONFIG_LRU_GEN
+	p->lru_gen_shadows = kvcalloc(maxpages,
+					  sizeof(*p->lru_gen_shadows), GFP_KERNEL);
+	if (!p->lru_gen_shadows) {
+		error = -ENOMEM;
+		goto bad_swap_unlock_inode;
+	}
+#endif
 
 	if (bdi_cap_stable_pages_required(inode_to_bdi(inode)))
 		p->flags |= SWP_STABLE_WRITES;
@@ -2780,6 +2824,10 @@ bad_swap:
 	p->flags = 0;
 	spin_unlock(&swap_lock);
 	vfree(swap_map);
+#ifdef CONFIG_LRU_GEN
+	kvfree(p->lru_gen_shadows);
+	p->lru_gen_shadows = NULL;
+#endif
 	vfree(cluster_info);
 	if (swap_file)
 		filp_close(swap_file, NULL);

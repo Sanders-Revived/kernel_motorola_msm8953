@@ -249,6 +249,16 @@ static void *lru_gen_eviction(struct page *page)
 	return pack_shadow(mem_cgroup_id(memcg), pgdat, token, refs);
 }
 
+void *lru_gen_swapout(struct page *page)
+{
+	struct lruvec *lruvec;
+
+	if (!lru_gen_enabled())
+		return NULL;
+	lruvec = mem_cgroup_lruvec(page_pgdat(page), page_memcg(page));
+	return READ_ONCE(lruvec->lrugen.enabled) ? lru_gen_eviction(page) : NULL;
+}
+
 static bool lru_gen_refault(struct page *page, void *shadow)
 {
 	int hist, tier, refs;
@@ -289,11 +299,11 @@ static bool lru_gen_refault(struct page *page, void *shadow)
 	tier = lru_tier_from_refs(refs);
 
 	atomic_long_add(delta, &lrugen->refaulted[hist][type][tier]);
-	__mod_node_page_state(pgdat, WORKINGSET_REFAULT, delta);
+	mod_node_page_state(pgdat, WORKINGSET_REFAULT, delta);
 
 	if (refs == BIT(LRU_REFS_WIDTH)) {
 		SetPageWorkingset(page);
-		__mod_node_page_state(pgdat, WORKINGSET_RESTORE, delta);
+		mod_node_page_state(pgdat, WORKINGSET_RESTORE, delta);
 	}
 unlock:
 	rcu_read_unlock();
@@ -330,15 +340,16 @@ void *workingset_eviction(struct address_space *mapping, struct page *page)
 	unsigned long eviction;
 	struct lruvec *lruvec;
 
-	if (lru_gen_enabled())
-		return lru_gen_eviction(page);
-
 	/* Page is fully exclusive and pins page->mem_cgroup */
 	VM_BUG_ON_PAGE(PageLRU(page), page);
 	VM_BUG_ON_PAGE(page_count(page), page);
 	VM_BUG_ON_PAGE(!PageLocked(page), page);
 
 	lruvec = mem_cgroup_lruvec(pgdat, memcg);
+#ifdef CONFIG_LRU_GEN
+	if (lru_gen_enabled() && READ_ONCE(lruvec->lrugen.enabled))
+		return lru_gen_eviction(page);
+#endif
 	eviction = atomic_long_inc_return(&lruvec->inactive_age);
 	eviction >>= bucket_order;
 	return pack_shadow(memcgid, pgdat, eviction, PageWorkingset(page));
