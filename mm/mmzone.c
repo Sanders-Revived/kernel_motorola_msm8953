@@ -8,6 +8,7 @@
 #include <linux/stddef.h>
 #include <linux/mm.h>
 #include <linux/mmzone.h>
+#include <linux/mm_inline.h>
 
 struct pglist_data *first_online_pgdat(void)
 {
@@ -92,7 +93,7 @@ void lru_gen_init_lruvec(struct lruvec *lruvec)
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 
 	lrugen->max_seq = MIN_NR_GENS + 1;
-	lrugen->enabled = false;
+	lrugen->enabled = lru_gen_enabled();
 	for (gen = 0; gen < MAX_NR_GENS; gen++)
 		for (type = 0; type < ANON_AND_FILE; type++)
 			for (zone = 0; zone < MAX_NR_ZONES; zone++)

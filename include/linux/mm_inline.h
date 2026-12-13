@@ -2,6 +2,7 @@
 #define LINUX_MM_INLINE_H
 
 #include <linux/huge_mm.h>
+#include <linux/bitops.h>
 #include <linux/jump_label.h>
 #include <linux/swap.h>
 
@@ -45,15 +46,34 @@ static __always_inline void update_lru_size(struct lruvec *lruvec,
 }
 
 #ifdef CONFIG_LRU_GEN
+#ifdef CONFIG_LRU_GEN_ENABLED
+extern struct static_key_true lru_gen_caps[];
+#else
 extern struct static_key_false lru_gen_caps[];
+#endif
 static inline bool lru_gen_enabled(void)
 {
+#ifdef CONFIG_LRU_GEN_ENABLED
+	return static_branch_likely(&lru_gen_caps[LRU_GEN_CORE]);
+#else
 	return static_branch_unlikely(&lru_gen_caps[LRU_GEN_CORE]);
+#endif
 }
 
 static inline int lru_gen_from_seq(unsigned long seq)
 {
 	return seq % MAX_NR_GENS;
+}
+
+static inline int lru_hist_from_seq(unsigned long seq)
+{
+	return seq % NR_HIST_GENS;
+}
+
+static inline int lru_tier_from_refs(int refs)
+{
+	VM_WARN_ON_ONCE(refs > BIT(LRU_REFS_WIDTH));
+	return order_base_2(refs + 1);
 }
 
 static inline int page_lru_refs(struct page *page)

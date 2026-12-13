@@ -240,15 +240,21 @@ struct zone_reclaim_stat {
 #define MAX_NR_GENS	4U
 #define MAX_NR_TIERS	4U
 #define ANON_AND_FILE	2
+#define MIN_LRU_BATCH	BITS_PER_LONG
+#define MAX_LRU_BATCH	(MIN_LRU_BATCH * 64)
+#define NR_HIST_GENS	1U
 
 #ifdef CONFIG_LRU_GEN
 #define LRU_GEN_MASK	((BIT(LRU_GEN_WIDTH) - 1) << LRU_GEN_PGOFF)
 #define LRU_REFS_MASK	((BIT(LRU_REFS_WIDTH) - 1) << LRU_REFS_PGOFF)
 
 enum {
+	LRU_GEN_ANON,
+	LRU_GEN_FILE
+};
+
+enum {
 	LRU_GEN_CORE,
-	LRU_GEN_MM_WALK,
-	LRU_GEN_NONLEAF_YOUNG,
 	NR_LRU_GEN_CAPS
 };
 #endif
@@ -261,7 +267,12 @@ struct lru_gen_struct {
 	unsigned long min_seq[ANON_AND_FILE];
 	unsigned long timestamps[MAX_NR_GENS];
 	struct list_head lists[MAX_NR_GENS][ANON_AND_FILE][MAX_NR_ZONES];
-	unsigned long nr_pages[MAX_NR_GENS][ANON_AND_FILE][MAX_NR_ZONES];
+	long nr_pages[MAX_NR_GENS][ANON_AND_FILE][MAX_NR_ZONES];
+	unsigned long avg_refaulted[ANON_AND_FILE][MAX_NR_TIERS];
+	unsigned long avg_total[ANON_AND_FILE][MAX_NR_TIERS];
+	unsigned long protected[NR_HIST_GENS][ANON_AND_FILE][MAX_NR_TIERS - 1];
+	atomic_long_t evicted[NR_HIST_GENS][ANON_AND_FILE][MAX_NR_TIERS];
+	atomic_long_t refaulted[NR_HIST_GENS][ANON_AND_FILE][MAX_NR_TIERS];
 	bool enabled;
 };
 
