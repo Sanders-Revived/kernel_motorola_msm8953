@@ -1837,10 +1837,11 @@ static int get_swappiness(struct lruvec *lruvec)
 {
 	struct mem_cgroup *memcg = mglru_lruvec_memcg(lruvec);
 
-	if (mem_cgroup_get_nr_swap_pages(memcg) < MIN_LRU_BATCH)
+	if ((memcg ? mem_cgroup_get_nr_swap_pages(memcg) :
+	     get_nr_swap_pages()) < MIN_LRU_BATCH)
 		return 0;
 
-	return mem_cgroup_swappiness(memcg);
+	return memcg ? mem_cgroup_swappiness(memcg) : vm_swappiness;
 }
 
 static int get_nr_gens(struct lruvec *lruvec, int type)
@@ -2519,12 +2520,17 @@ static int isolate_pages(struct lruvec *lruvec, struct scan_control *sc, int swa
 	return scanned;
 }
 
+static int current_may_throttle(void);
+
 static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
 {
 	int type;
 	int scanned;
 	int reclaimed;
 	unsigned long nr_taken = 0;
+	unsigned long nr_dirty = 0, nr_unqueued_dirty = 0;
+	unsigned long nr_congested = 0, nr_writeback = 0;
+	unsigned long nr_immediate = 0;
 	LIST_HEAD(list);
 	struct page *page;
 	enum vm_event_item item;
@@ -2547,15 +2553,9 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	list_for_each_entry(page, &list, lru)
 		nr_taken += hpage_nr_pages(page);
 
-	{
-		unsigned long nr_dirty = 0, nr_unqueued_dirty = 0;
-		unsigned long nr_congested = 0, nr_writeback = 0;
-		unsigned long nr_immediate = 0;
-
-		reclaimed = shrink_page_list(&list, pgdat, sc, TTU_UNMAP,
-				&nr_dirty, &nr_unqueued_dirty, &nr_congested,
-				&nr_writeback, &nr_immediate, false);
-	}
+	reclaimed = shrink_page_list(&list, pgdat, sc, TTU_UNMAP,
+				     &nr_dirty, &nr_unqueued_dirty, &nr_congested,
+				     &nr_writeback, &nr_immediate, false);
 
 	list_for_each_entry(page, &list, lru) {
 		/* restore LRU_REFS_FLAGS cleared by isolate_page() */
@@ -2581,10 +2581,26 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 
 	spin_unlock_irq(&pgdat->lru_lock);
 
+	if (nr_writeback && nr_writeback == nr_taken)
+		set_bit(PGDAT_WRITEBACK, &pgdat->flags);
+	if (nr_unqueued_dirty == nr_taken)
+		wakeup_flusher_threads(0, WB_REASON_VMSCAN);
+	if (sane_reclaim(sc)) {
+		if (nr_dirty && nr_dirty == nr_congested)
+			set_bit(PGDAT_CONGESTED, &pgdat->flags);
+		if (nr_unqueued_dirty == nr_taken)
+			set_bit(PGDAT_DIRTY, &pgdat->flags);
+		if (nr_immediate && current_may_throttle())
+			congestion_wait(BLK_RW_ASYNC, HZ / 10);
+	}
+
 	mem_cgroup_uncharge_list(&list);
 	free_hot_cold_page_list(&list, true);
 
 	sc->nr_reclaimed += reclaimed;
+	if (!sc->hibernation_mode && !current_is_kswapd() &&
+	    current_may_throttle())
+		wait_iff_congested(pgdat, BLK_RW_ASYNC, HZ / 10);
 
 	return scanned;
 }
@@ -2631,12 +2647,10 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc
 		int swappiness;
 		unsigned long nr_to_scan;
 
-		if (sc->may_swap)
-			swappiness = get_swappiness(lruvec);
-		else if (!cgroup_reclaim(sc) && get_swappiness(lruvec))
+		swappiness = sc->may_swap ? get_swappiness(lruvec) : 0;
+		if (sc->may_swap && global_reclaim(sc) && !swappiness &&
+		    get_nr_swap_pages() >= MIN_LRU_BATCH)
 			swappiness = 1;
-		else
-			swappiness = 0;
 
 		nr_to_scan = get_nr_to_scan(lruvec, sc, swappiness);
 		if (!nr_to_scan)
@@ -2676,7 +2690,8 @@ static bool fill_evictable(struct lruvec *lruvec)
 			VM_WARN_ON_ONCE_PAGE(page_lru_gen(page) != -1, page);
 
 			del_page_from_lru_list(page, lruvec, lru);
-			VM_WARN_ON_ONCE(!lru_gen_add_page(lruvec, page, false));
+			if (WARN_ON_ONCE(!lru_gen_add_page(lruvec, page, false)))
+				add_page_to_lru_list(page, lruvec, page_lru(page));
 
 			if (!--remaining)
 				return false;
@@ -2702,7 +2717,10 @@ static bool drain_evictable(struct lruvec *lruvec)
 			VM_WARN_ON_ONCE_PAGE(page_is_file_cache(page) != type, page);
 			VM_WARN_ON_ONCE_PAGE(page_zonenum(page) != zone, page);
 
-			VM_WARN_ON_ONCE(!lru_gen_del_page(lruvec, page, false));
+			if (WARN_ON_ONCE(!lru_gen_del_page(lruvec, page, false))) {
+				lru_gen_update_size(lruvec, page, gen, -1);
+				list_del(&page->lru);
+			}
 			add_page_to_lru_list(page, lruvec, page_lru(page));
 
 			if (!--remaining)
@@ -3518,17 +3536,25 @@ static void shrink_node_memcg(struct pglist_data *pgdat, struct mem_cgroup *memc
 	struct blk_plug plug;
 	bool scan_adjusted;
 
+#ifdef CONFIG_LRU_GEN
 	if (lru_gen_enabled()) {
-		*lru_pages = 0;
-		for_each_evictable_lru(lru) {
-			int zone;
+		spin_lock_irq(&pgdat->lru_lock);
+		if (lruvec->lrugen.enabled)
+			fill_evictable(lruvec);
+		else
+			drain_evictable(lruvec);
+		spin_unlock_irq(&pgdat->lru_lock);
+	}
 
-			for (zone = 0; zone <= sc->reclaim_idx; zone++)
-				*lru_pages += lruvec_lru_size(lruvec, lru, zone);
-		}
+	if (READ_ONCE(lruvec->lrugen.enabled)) {
+		*lru_pages = 0;
+		for_each_evictable_lru(lru)
+			*lru_pages += lruvec_lru_size(lruvec, lru,
+							sc->reclaim_idx);
 		lru_gen_shrink_lruvec(lruvec, sc);
 		return;
 	}
+#endif
 
 	get_scan_count(lruvec, memcg, sc, nr, lru_pages);
 

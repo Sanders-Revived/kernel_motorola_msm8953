@@ -590,7 +590,14 @@ static void lru_deactivate_file_fn(struct page *page, struct lruvec *lruvec,
 		 * The page's writeback ends up during pagevec
 		 * We moves tha page into tail of inactive.
 		 */
-		list_move_tail(&page->lru, &lruvec->lists[lru]);
+#ifdef CONFIG_LRU_GEN
+		if (page_lru_gen(page) >= 0)
+			list_move_tail(&page->lru,
+				&lruvec->lrugen.lists[page_lru_gen(page)]
+					[page_is_file_cache(page)][page_zonenum(page)]);
+		else
+#endif
+			list_move_tail(&page->lru, &lruvec->lists[lru]);
 		__count_vm_event(PGROTATED);
 	}
 
