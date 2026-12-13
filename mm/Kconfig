@@ -696,6 +696,21 @@ config DEFERRED_STRUCT_PAGE_INIT
 	  lifetime of the system until these kthreads finish the
 	  initialisation.
 
+config LRU_GEN
+	bool "Multi-Gen LRU"
+	depends on MMU && 64BIT
+	help
+	  Enable the multi-generational LRU page reclaim implementation. It
+	  groups evictable pages by access recency to improve reclaim decisions.
+
+config LRU_GEN_ENABLED
+	bool "Enable Multi-Gen LRU by default"
+	depends on LRU_GEN
+	default n
+	help
+	  Enable Multi-Gen LRU by default. The runtime switch remains available
+	  when this option is disabled.
+
 config IDLE_PAGE_TRACKING
 	bool "Enable idle page tracking"
 	depends on SYSFS && MMU
