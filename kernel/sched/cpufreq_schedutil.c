@@ -216,6 +216,20 @@ static void sugov_get_util(unsigned long *util, unsigned long *max, int cpu)
 #endif
 }
 
+#ifdef CONFIG_UCLAMP_TASK
+static unsigned long sugov_uclamp_max(int cpu)
+{
+	/* Kept while the CPU is idle, so the limit also holds on wakeups */
+	return READ_ONCE(cpu_rq(cpu)->uclamp[UCLAMP_MAX].value);
+}
+
+/* The UCLAMP_MAX of a CPU, scaled to the units of its util value */
+static unsigned long sugov_uclamp_cap(unsigned long max, int cpu)
+{
+	return mult_frac(max, sugov_uclamp_max(cpu), SCHED_CAPACITY_SCALE);
+}
+#endif
+
 static void sugov_set_iowait_boost(struct sugov_cpu *sg_cpu, u64 time,
 				   unsigned int flags)
 {
@@ -388,6 +402,10 @@ static void sugov_update_single(struct update_util_data *hook, u64 time,
 					sg_cpu->walt_load.pl, flags);
 		sugov_iowait_boost(sg_cpu, &util, &max);
 		sugov_walt_adjust(sg_cpu, &util, &max);
+#ifdef CONFIG_UCLAMP_TASK
+		/* The WALT and iowait boosts must not exceed the rq's UCLAMP_MAX */
+		util = min(util, sugov_uclamp_cap(max, sg_cpu->cpu));
+#endif
 		next_f = get_next_freq(sg_policy, util, max);
 		/*
 		 * Do not reduce the frequency if the CPU has not been idle
@@ -430,13 +448,18 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 
 		j_util = j_sg_cpu->util;
 		j_max = j_sg_cpu->max;
+
+		sugov_iowait_boost(j_sg_cpu, &j_util, &j_max);
+		sugov_walt_adjust(j_sg_cpu, &j_util, &j_max);
+#ifdef CONFIG_UCLAMP_TASK
+		/* What this CPU asks for, boosts included, stays under its UCLAMP_MAX */
+		j_util = min(j_util, sugov_uclamp_cap(j_max, j));
+#endif
+
 		if (j_util * max >= j_max * util) {
 			util = j_util;
 			max = j_max;
 		}
-
-		sugov_iowait_boost(j_sg_cpu, &util, &max);
-		sugov_walt_adjust(j_sg_cpu, &util, &max);
 	}
 
 	return get_next_freq(sg_policy, util, max);
