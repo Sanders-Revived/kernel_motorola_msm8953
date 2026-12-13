@@ -2648,7 +2648,6 @@ extern int register_cpu_cycle_counter_cb(struct cpu_cycle_counter_cb *cb);
 extern int update_preferred_cluster(struct related_thread_group *grp,
 			struct task_struct *p, u32 old_load);
 extern void set_preferred_cluster(struct related_thread_group *grp);
-extern void add_new_task_to_grp(struct task_struct *new);
 extern unsigned int update_freq_aggregate_threshold(unsigned int threshold);
 
 static inline int cpu_capacity(int cpu)
@@ -2880,19 +2879,7 @@ extern struct sched_cluster *rq_cluster(struct rq *rq);
 extern void reset_task_stats(struct task_struct *p);
 extern void clear_top_tasks_bitmap(unsigned long *bitmap);
 
-#if defined(CONFIG_SCHED_TUNE) && defined(CONFIG_CGROUP_SCHEDTUNE)
-extern bool task_sched_boost(struct task_struct *p);
-extern int sync_cgroup_colocation(struct task_struct *p, bool insert);
-extern bool schedtune_task_colocated(struct task_struct *p);
-extern void update_cgroup_boost_settings(void);
-extern void restore_cgroup_boost_settings(void);
-
-#else
-static inline bool schedtune_task_colocated(struct task_struct *p)
-{
-	return false;
-}
-
+/* No per-group boost: every task is eligible for the WALT boosts */
 static inline bool task_sched_boost(struct task_struct *p)
 {
 	return true;
@@ -2900,7 +2887,6 @@ static inline bool task_sched_boost(struct task_struct *p)
 
 static inline void update_cgroup_boost_settings(void) { }
 static inline void restore_cgroup_boost_settings(void) { }
-#endif
 
 extern int alloc_related_thread_groups(void);
 
@@ -3066,7 +3052,6 @@ static inline int update_preferred_cluster(struct related_thread_group *grp,
 	return 0;
 }
 
-static inline void add_new_task_to_grp(struct task_struct *new) {}
 
 #define PRED_DEMAND_DELTA (0)
 

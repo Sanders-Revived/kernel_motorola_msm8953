@@ -33,7 +33,6 @@
 #include <linux/module.h>
 
 #include "sched.h"
-#include "tune.h"
 #include "walt.h"
 #include <trace/events/sched.h>
 
@@ -5054,25 +5053,6 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 #ifdef CONFIG_SMP
 
-	/*
-	 * Update SchedTune accounting.
-	 *
-	 * We do it before updating the CPU capacity to ensure the
-	 * boost value of the current task is accounted for in the
-	 * selection of the OPP.
-	 *
-	 * We do it also in the case where we enqueue a throttled task;
-	 * we could argue that a throttled task should not boost a CPU,
-	 * however:
-	 * a) properly implementing CPU boosting considering throttled
-	 *    tasks will increase a lot the complexity of the solution
-	 * b) it's not easy to quantify the benefits introduced by
-	 *    such a more complex solution.
-	 * Thus, for the time being we go for the simple solution and boost
-	 * also for throttled RQs.
-	 */
-	schedtune_enqueue_task(p, cpu_of(rq));
-
 	if (!se) {
 		if (!task_new && !rq->rd->overutilized &&
 		    cpu_overutilized(rq->cpu)) {
@@ -5144,19 +5124,6 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		sub_nr_running(rq, 1);
 		dec_rq_walt_stats(rq, p);
 	}
-
-#ifdef CONFIG_SMP
-
-	/*
-	 * Update SchedTune accounting
-	 *
-	 * We do it before updating the CPU capacity to ensure the
-	 * boost value of the current task is accounted for in the
-	 * selection of the OPP.
-	 */
-	schedtune_dequeue_task(p, cpu_of(rq));
-
-#endif /* CONFIG_SMP */
 
 	hrtick_update(rq);
 }
@@ -6317,112 +6284,27 @@ bool cpu_overutilized(int cpu)
 	return __cpu_overutilized(cpu, 0);
 }
 
-#ifdef CONFIG_SCHED_TUNE
-
-struct reciprocal_value schedtune_spc_rdiv;
-
-static long
-schedtune_margin(unsigned long signal, long boost)
-{
-	long long margin = 0;
-
-	/*
-	 * Signal proportional compensation (SPC)
-	 *
-	 * The Boost (B) value is used to compute a Margin (M) which is
-	 * proportional to the complement of the original Signal (S):
-	 *   M = B * (SCHED_CAPACITY_SCALE - S)
-	 * The obtained M could be used by the caller to "boost" S.
-	 */
-	if (boost >= 0) {
-		margin  = SCHED_CAPACITY_SCALE - signal;
-		margin *= boost;
-	} else {
-		margin = -signal * boost;
-	}
-
-	margin  = reciprocal_divide(margin, schedtune_spc_rdiv);
-	if (boost < 0)
-		margin *= -1;
-
-	return margin;
-}
-
-static inline int
-schedtune_cpu_margin(unsigned long util, int cpu)
-{
-	int boost = schedtune_cpu_boost(cpu);
-
-	if (boost == 0)
-		return 0;
-
-	return schedtune_margin(util, boost);
-}
-
-static inline long
-schedtune_task_margin(struct task_struct *p)
-{
-	int boost = schedtune_task_boost(p);
-	unsigned long util;
-	long margin;
-
-	if (boost == 0)
-		return 0;
-
-	util = task_util(p);
-	margin = schedtune_margin(util, boost);
-
-	return margin;
-}
-
-#else /* CONFIG_SCHED_TUNE */
-
-static inline int
-schedtune_cpu_margin(unsigned long util, int cpu)
-{
-	return 0;
-}
-
-static inline int
-schedtune_task_margin(struct task_struct *p)
-{
-	return 0;
-}
-
-#endif /* CONFIG_SCHED_TUNE */
 
 unsigned long
 boosted_cpu_util(int cpu, struct sched_walt_cpu_load *walt_load)
 {
-	unsigned long util = cpu_util_freq(cpu, walt_load);
-	long margin = schedtune_cpu_margin(util, cpu);
-
-	trace_sched_boost_cpu(cpu, util, margin);
-
-	return util + margin;
+	return cpu_util_freq(cpu, walt_load);
 }
 
 static inline unsigned long
 boosted_task_util(struct task_struct *p)
 {
 	unsigned long util = task_util(p);
-	long margin = schedtune_task_margin(p);
 #ifdef CONFIG_UCLAMP_TASK_GROUP
 	unsigned long util_min = uclamp_eff_value(p, UCLAMP_MIN);
 	unsigned long util_max = uclamp_eff_value(p, UCLAMP_MAX);
 #endif
 
-	trace_sched_boost_task(p, util, margin);
-
 #ifdef CONFIG_UCLAMP_TASK_GROUP
-	/*
-	 * Keep the schedtune boost in the placement util, then apply the
-	 * task's uclamp range on top of it. With the default clamps
-	 * (min 0, max 1024) this is the same as util + margin.
-	 */
-	return clamp(util + margin, util_min, util_max);
+	/* Apply the task's uclamp range to the placement util */
+	return clamp(util, util_min, util_max);
 #else
-	return util + margin;
+	return util;
 #endif
 }
 
@@ -7606,7 +7488,7 @@ static int select_energy_cpu_brute(struct task_struct *p, int prev_cpu, int sync
 	boosted = uclamp_boosted(p);
 	prefer_idle = uclamp_latency_sensitive(p);
 #else
-	boosted = get_sysctl_sched_cfs_boost() > 0;
+	boosted = false;
 	prefer_idle = 0;
 #endif
 
