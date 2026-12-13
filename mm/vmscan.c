@@ -1950,20 +1950,16 @@ static bool positive_ctrl_err(struct ctrl_pos *sp, struct ctrl_pos *pv)
  *                          the aging
  ******************************************************************************/
 
-/* protect pages accessed multiple times through file descriptors */
-static int page_inc_gen(struct lruvec *lruvec, struct page *page, bool reclaiming)
+static int page_update_gen(struct lruvec *lruvec, struct page *page,
+			   int new_gen, bool reclaiming)
 {
-	int type = page_is_file_cache(page);
-	struct lru_gen_struct *lrugen = &lruvec->lrugen;
-	int new_gen, old_gen = lru_gen_from_seq(lrugen->min_seq[type]);
+	int old_gen = page_lru_gen(page);
 	unsigned long new_flags, old_flags;
 
 	do {
 		old_flags = READ_ONCE(page->flags);
 
 		VM_WARN_ON_ONCE_PAGE(!(old_flags & LRU_GEN_MASK), page);
-
-		new_gen = (old_gen + 1) % MAX_NR_GENS;
 
 		new_flags = old_flags & ~(LRU_GEN_MASK | LRU_REFS_MASK | LRU_REFS_FLAGS);
 		new_flags |= (new_gen + 1UL) << LRU_GEN_PGOFF;
@@ -1977,12 +1973,41 @@ static int page_inc_gen(struct lruvec *lruvec, struct page *page, bool reclaimin
 	return new_gen;
 }
 
-static void inc_min_seq(struct lruvec *lruvec, int type)
+/* protect pages accessed multiple times through file descriptors */
+static int page_inc_gen(struct lruvec *lruvec, struct page *page, bool reclaiming)
 {
+	int type = page_is_file_cache(page);
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
+	int new_gen = lru_gen_from_seq(lrugen->min_seq[type] + 1);
+
+	return page_update_gen(lruvec, page, new_gen, reclaiming);
+}
+
+static bool inc_min_seq(struct lruvec *lruvec, int type)
+{
+	int zone;
+	int remaining = MAX_LRU_BATCH;
+	struct lru_gen_struct *lrugen = &lruvec->lrugen;
+	int old_gen = lru_gen_from_seq(lrugen->min_seq[type]);
+
+	for (zone = 0; zone < MAX_NR_ZONES; zone++) {
+		struct list_head *head = &lrugen->lists[old_gen][type][zone];
+
+		while (!list_empty(head)) {
+			struct page *page = lru_to_page(head);
+			int new_gen = page_inc_gen(lruvec, page, false);
+
+			list_move_tail(&page->lru,
+					&lrugen->lists[new_gen][type][zone]);
+			if (!--remaining)
+				return false;
+		}
+	}
 
 	reset_ctrl_pos(lruvec, type, true);
 	WRITE_ONCE(lrugen->min_seq[type], lrugen->min_seq[type] + 1);
+
+	return true;
 }
 
 static bool try_to_inc_min_seq(struct lruvec *lruvec, bool can_swap)
@@ -2046,9 +2071,13 @@ static void inc_max_seq(struct lruvec *lruvec, unsigned long max_seq, bool can_s
 		if (get_nr_gens(lruvec, type) != MAX_NR_GENS)
 			continue;
 
-		VM_WARN_ON_ONCE(type == LRU_GEN_FILE || can_swap);
-
-		inc_min_seq(lruvec, type);
+		while (!inc_min_seq(lruvec, type)) {
+			spin_unlock_irq(&pgdat->lru_lock);
+			cond_resched();
+			spin_lock_irq(&pgdat->lru_lock);
+			if (max_seq != lrugen->max_seq)
+				goto unlock;
+		}
 	}
 
 	/*
@@ -2140,6 +2169,63 @@ static bool should_run_aging(struct lruvec *lruvec, unsigned long max_seq, unsig
 	return false;
 }
 
+/* Sample the oldest generation and promote pages with recently accessed PTEs. */
+static void age_mapped_pages(struct lruvec *lruvec)
+{
+	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
+	struct mem_cgroup *memcg = mglru_lruvec_memcg(lruvec);
+	int type, zone;
+
+	for (type = 0; type < ANON_AND_FILE; type++) {
+		for (zone = 0; zone < MAX_NR_ZONES; zone++) {
+			int remaining = MIN_LRU_BATCH;
+
+			while (remaining) {
+				struct list_head *head;
+				struct page *page;
+				unsigned long vm_flags;
+				bool referenced;
+				int gen;
+
+				spin_lock_irq(&pgdat->lru_lock);
+				gen = lru_gen_from_seq(lruvec->lrugen.min_seq[type]);
+				head = &lruvec->lrugen.lists[gen][type][zone];
+				if (list_empty(head)) {
+					spin_unlock_irq(&pgdat->lru_lock);
+					break;
+				}
+				page = lru_to_page(head);
+				list_move(&page->lru, head);
+				if (!get_page_unless_zero(page)) {
+					spin_unlock_irq(&pgdat->lru_lock);
+					break;
+				}
+				spin_unlock_irq(&pgdat->lru_lock);
+
+				referenced = page_referenced(page, 0, memcg, &vm_flags);
+				if (referenced) {
+					spin_lock_irq(&pgdat->lru_lock);
+					if (PageLRU(page) && !PageUnevictable(page) &&
+					    page_lru_gen(page) == gen &&
+					    page_is_file_cache(page) == type &&
+					    page_zonenum(page) == zone &&
+					    mem_cgroup_page_lruvec(page, pgdat) == lruvec) {
+						int new_gen = lru_gen_from_seq(lruvec->lrugen.max_seq);
+
+						page_update_gen(lruvec, page, new_gen, false);
+						list_move(&page->lru,
+							  &lruvec->lrugen.lists[new_gen][type][zone]);
+					}
+					spin_unlock_irq(&pgdat->lru_lock);
+				}
+				put_page(page);
+				remaining--;
+				cond_resched();
+			}
+		}
+	}
+}
+
 static void age_lruvec(struct lruvec *lruvec, struct scan_control *sc)
 {
 	bool need_aging;
@@ -2149,10 +2235,14 @@ static void age_lruvec(struct lruvec *lruvec, struct scan_control *sc)
 	DEFINE_MIN_SEQ(lruvec);
 
 	VM_WARN_ON_ONCE(sc->memcg_low_reclaim);
+	if (!READ_ONCE(lruvec->lrugen.enabled))
+		return;
 
 	need_aging = should_run_aging(lruvec, max_seq, min_seq, sc, swappiness, &nr_to_scan);
-	if (need_aging)
+	if (need_aging) {
+		age_mapped_pages(lruvec);
 		inc_max_seq(lruvec, max_seq, swappiness);
+	}
 }
 
 static void lru_gen_age_node(struct pglist_data *pgdat, struct scan_control *sc)
@@ -2163,7 +2253,7 @@ static void lru_gen_age_node(struct pglist_data *pgdat, struct scan_control *sc)
 
 	memcg = mem_cgroup_iter(NULL, NULL, NULL);
 	do {
-		struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
+		struct lruvec *lruvec = mem_cgroup_lruvec(pgdat, memcg);
 
 		age_lruvec(lruvec, sc);
 
@@ -2516,8 +2606,11 @@ static unsigned long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *
 	if (current_is_kswapd())
 		return 0;
 
+	age_mapped_pages(lruvec);
 	inc_max_seq(lruvec, max_seq, can_swap);
 done:
+	max_seq = READ_ONCE(lruvec->lrugen.max_seq);
+	min_seq[!can_swap] = READ_ONCE(lruvec->lrugen.min_seq[!can_swap]);
 	return min_seq[!can_swap] + MIN_NR_GENS <= max_seq ? nr_to_scan : 0;
 }
 

@@ -94,6 +94,14 @@
 			 ZONES_WIDTH - LAST_CPUPID_WIDTH - LRU_GEN_WIDTH)
 #define LRU_REFS_PGOFF	(LRU_GEN_PGOFF - LRU_REFS_WIDTH)
 
+#ifdef CONFIG_LRU_GEN
+#define LRU_GEN_MASK		(((1UL << LRU_GEN_WIDTH) - 1) << LRU_GEN_PGOFF)
+#define LRU_REFS_MASK		(((1UL << LRU_REFS_WIDTH) - 1) << LRU_REFS_PGOFF)
+#else
+#define LRU_GEN_MASK		0UL
+#define LRU_REFS_MASK		0UL
+#endif
+
 /*
  * We are going to use the flags for the page to node mapping if its in
  * there.  This includes the case where there is no node, so it is implicit.

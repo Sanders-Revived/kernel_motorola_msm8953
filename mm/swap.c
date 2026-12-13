@@ -399,6 +399,8 @@ void mark_page_accessed(struct page *page)
 #ifdef CONFIG_LRU_GEN
 	if (lru_gen_enabled()) {
 		page_inc_refs(page);
+		if (page_is_idle(page))
+			clear_page_idle(page);
 		return;
 	}
 #endif

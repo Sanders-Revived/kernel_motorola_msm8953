@@ -245,9 +245,6 @@ struct zone_reclaim_stat {
 #define NR_HIST_GENS	1U
 
 #ifdef CONFIG_LRU_GEN
-#define LRU_GEN_MASK	((BIT(LRU_GEN_WIDTH) - 1) << LRU_GEN_PGOFF)
-#define LRU_REFS_MASK	((BIT(LRU_REFS_WIDTH) - 1) << LRU_REFS_PGOFF)
-
 enum {
 	LRU_GEN_ANON,
 	LRU_GEN_FILE
