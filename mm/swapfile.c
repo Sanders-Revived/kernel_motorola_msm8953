@@ -2819,15 +2819,15 @@ bad_swap:
 	inode = NULL;
 	destroy_swap_extents(p);
 	swap_cgroup_swapoff(p->type);
+#ifdef CONFIG_LRU_GEN
+	kvfree(p->lru_gen_shadows);
+	p->lru_gen_shadows = NULL;
+#endif
 	spin_lock(&swap_lock);
 	p->swap_file = NULL;
 	p->flags = 0;
 	spin_unlock(&swap_lock);
 	vfree(swap_map);
-#ifdef CONFIG_LRU_GEN
-	kvfree(p->lru_gen_shadows);
-	p->lru_gen_shadows = NULL;
-#endif
 	vfree(cluster_info);
 	if (swap_file)
 		filp_close(swap_file, NULL);
