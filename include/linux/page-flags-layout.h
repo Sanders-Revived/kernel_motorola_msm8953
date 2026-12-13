@@ -88,6 +88,9 @@
 #define LAST_CPUPID_WIDTH 0
 #endif
 
+#define LRU_GEN_PGOFF	(BITS_PER_LONG - SECTIONS_WIDTH - NODES_WIDTH - \
+			 ZONES_WIDTH - LAST_CPUPID_WIDTH - LRU_GEN_WIDTH)
+
 /*
  * We are going to use the flags for the page to node mapping if its in
  * there.  This includes the case where there is no node, so it is implicit.
