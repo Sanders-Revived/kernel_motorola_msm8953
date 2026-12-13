@@ -57,6 +57,10 @@
 
 #include "internal.h"
 
+#ifdef CONFIG_LRU_GEN
+DEFINE_STATIC_KEY_ARRAY_FALSE(lru_gen_caps, NR_LRU_GEN_CAPS);
+#endif
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/vmscan.h>
 

@@ -2,6 +2,7 @@
 #define LINUX_MM_INLINE_H
 
 #include <linux/huge_mm.h>
+#include <linux/jump_label.h>
 #include <linux/swap.h>
 
 /**
@@ -44,6 +45,25 @@ static __always_inline void update_lru_size(struct lruvec *lruvec,
 }
 
 #ifdef CONFIG_LRU_GEN
+extern struct static_key_false lru_gen_caps[];
+static inline bool lru_gen_enabled(void)
+{
+	return static_branch_unlikely(&lru_gen_caps[LRU_GEN_CORE]);
+}
+
+static inline int lru_gen_from_seq(unsigned long seq)
+{
+	return seq % MAX_NR_GENS;
+}
+
+static inline int page_lru_refs(struct page *page)
+{
+	unsigned long flags = READ_ONCE(page->flags);
+	bool workingset = flags & BIT(PG_workingset);
+
+	return ((flags & LRU_REFS_MASK) >> LRU_REFS_PGOFF) + workingset;
+}
+
 static inline int page_lru_gen(struct page *page)
 {
 	unsigned long gen = (READ_ONCE(page->flags) & LRU_GEN_MASK) >> LRU_GEN_PGOFF;
@@ -148,6 +168,8 @@ static inline bool lru_gen_del_page(struct lruvec *lruvec, struct page *page,
 	return true;
 }
 #else
+static inline bool lru_gen_enabled(void) { return false; }
+static inline int page_lru_refs(struct page *page) { return 0; }
 static inline bool lru_gen_add_page(struct lruvec *lruvec, struct page *page,
 				    bool reclaiming) { return false; }
 static inline bool lru_gen_del_page(struct lruvec *lruvec, struct page *page,

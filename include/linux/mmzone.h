@@ -238,10 +238,19 @@ struct zone_reclaim_stat {
  */
 #define MIN_NR_GENS	2U
 #define MAX_NR_GENS	4U
+#define MAX_NR_TIERS	4U
 #define ANON_AND_FILE	2
 
 #ifdef CONFIG_LRU_GEN
 #define LRU_GEN_MASK	((BIT(LRU_GEN_WIDTH) - 1) << LRU_GEN_PGOFF)
+#define LRU_REFS_MASK	((BIT(LRU_REFS_WIDTH) - 1) << LRU_REFS_PGOFF)
+
+enum {
+	LRU_GEN_CORE,
+	LRU_GEN_MM_WALK,
+	LRU_GEN_NONLEAF_YOUNG,
+	NR_LRU_GEN_CAPS
+};
 #endif
 
 struct lruvec;
