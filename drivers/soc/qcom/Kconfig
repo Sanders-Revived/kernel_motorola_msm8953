@@ -10,14 +10,6 @@ config QCOM_CPUSS_DUMP
 	  the entities if corruption is suspected.
 	  If unsure, say N
 
-config QCOM_RUN_QUEUE_STATS
-       bool "Enable collection and exporting of QTI Run Queue stats to userspace"
-       help
-        This option enables the driver to periodically collecting the statistics
-        of kernel run queue information and calculate the load of the system.
-        This information is exported to usespace via sysfs entries and userspace
-        algorithms uses info and decide when to turn on/off the cpu cores.
-
 config QCOM_GSBI
         tristate "QCOM General Serial Bus Interface"
         depends on ARCH_QCOM
@@ -754,15 +746,6 @@ config QCOM_COMMAND_DB
 	  Command DB queries shared memory by key string for shared system
 	  resources
 
-config MSM_PERFORMANCE
-	tristate "msm performacne driver to support userspace hotplug requests"
-	default n
-	help
-	  This driver is used to provide CPU hotplug support to userspace.
-	  It ensures that no more than a user specified number of CPUs stay
-	  online at any given point in time. This module can also restrict
-	  max freq or min freq of cpu cluster
-
 config MSM_CDSP_LOADER
 	tristate "CDSP loader support"
 	depends on MSM_GLINK
@@ -1004,14 +987,6 @@ config MSM_BAM_DMUX
 		interrupt event and event data.
 
 source "drivers/soc/qcom/wcnss/Kconfig"
-
-config BIG_CLUSTER_MIN_FREQ_ADJUST
-	bool "Adjust BIG cluster min frequency based on power collapse state"
-	default n
-	help
-	  This driver is used to set the floor of the min frequency of big cluster
-	  to the user specified value when the cluster is not power collapsed. When
-	  the cluster is power collpsed it resets the value to physical limits.
 
 config MMI_DTB
 	depends on ARCH_QCOM
