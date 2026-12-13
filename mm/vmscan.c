@@ -2359,7 +2359,7 @@ static bool isolate_page(struct lruvec *lruvec, struct page *page, struct scan_c
 }
 
 static int scan_pages(struct lruvec *lruvec, struct scan_control *sc,
-		      int type, int tier, struct list_head *list)
+		      int type, int tier, struct list_head *list, bool *dirty)
 {
 	int gen, zone;
 	enum vm_event_item item;
@@ -2390,6 +2390,8 @@ static int scan_pages(struct lruvec *lruvec, struct scan_control *sc,
 			VM_WARN_ON_ONCE_PAGE(page_zonenum(page) != zone, page);
 
 			scanned += delta;
+			if (type == LRU_GEN_FILE && PageDirty(page))
+				*dirty = true;
 
 			if (sort_page(lruvec, page, tier))
 				sorted += delta;
@@ -2479,7 +2481,7 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness, int *tier_idx
 }
 
 static int isolate_pages(struct lruvec *lruvec, struct scan_control *sc, int swappiness,
-			 int *type_scanned, struct list_head *list)
+			 int *type_scanned, struct list_head *list, bool *dirty)
 {
 	int i;
 	int type;
@@ -2507,7 +2509,7 @@ static int isolate_pages(struct lruvec *lruvec, struct scan_control *sc, int swa
 		if (tier < 0)
 			tier = get_tier_idx(lruvec, type);
 
-		scanned = scan_pages(lruvec, sc, type, tier, list);
+		scanned = scan_pages(lruvec, sc, type, tier, list, dirty);
 		if (scanned)
 			break;
 
@@ -2531,6 +2533,7 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	unsigned long nr_dirty = 0, nr_unqueued_dirty = 0;
 	unsigned long nr_congested = 0, nr_writeback = 0;
 	unsigned long nr_immediate = 0;
+	bool dirty = false;
 	LIST_HEAD(list);
 	struct page *page;
 	enum vm_event_item item;
@@ -2538,7 +2541,7 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 
 	spin_lock_irq(&pgdat->lru_lock);
 
-	scanned = isolate_pages(lruvec, sc, swappiness, &type, &list);
+	scanned = isolate_pages(lruvec, sc, swappiness, &type, &list, &dirty);
 
 	scanned += try_to_inc_min_seq(lruvec, swappiness);
 
@@ -2547,8 +2550,11 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 
 	spin_unlock_irq(&pgdat->lru_lock);
 
-	if (list_empty(&list))
+	if (list_empty(&list)) {
+		if (dirty)
+			wakeup_flusher_threads(0, WB_REASON_VMSCAN);
 		return scanned;
+	}
 
 	list_for_each_entry(page, &list, lru)
 		nr_taken += hpage_nr_pages(page);
@@ -2583,7 +2589,7 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 
 	if (nr_writeback && nr_writeback == nr_taken)
 		set_bit(PGDAT_WRITEBACK, &pgdat->flags);
-	if (nr_unqueued_dirty == nr_taken)
+	if (dirty || nr_unqueued_dirty == nr_taken)
 		wakeup_flusher_threads(0, WB_REASON_VMSCAN);
 	if (sane_reclaim(sc)) {
 		if (nr_dirty && nr_dirty == nr_congested)
