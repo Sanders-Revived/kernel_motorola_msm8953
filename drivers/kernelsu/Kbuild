@@ -64,11 +64,11 @@ ifdef KBUILD_EXTMOD
 include $(KSU_SRC)/tools/ddk_compatible.mk
 endif
 
-# Vendored in-tree from https://github.com/Baka-SU/BakaSU @ ed3c98302882e9e47b03e71586962d9dd4d151ec
-KSU_LOCAL_VERSION := 4606
-KSU_VERSION       := 35306
+# Vendored in-tree from https://github.com/Baka-SU/BakaSU @ ee6f4c6d95aceb355856382e933b796e32df47d1
+KSU_LOCAL_VERSION := 4607
+KSU_VERSION       := 35307
 KSU_TAG_NAME      := v4.2.0-rc3
-KSU_COMMIT_SHA    := ed3c9830
+KSU_COMMIT_SHA    := ee6f4c6d
 KSU_BRANCH_NAME   := main
 
 # call subst to process placeholders

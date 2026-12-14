@@ -4,10 +4,7 @@
 KSU_UAPI_INC := $(objtree)/usr/include
 
 ifeq ($(wildcard $(KSU_UAPI_INC)/linux/unistd.h),)
-KSU_HEADERS_INSTALL_OUTPUT := $(shell mkdir -p "$(abspath $(objtree))/usr/.hdr_build" && \
-	env -u KBUILD_SRC -u KBUILD_OUTPUT -u O -u MAKEFLAGS -u M -u SUBDIRS -u KBUILD_EXTMOD \
-	$(MAKE) --no-print-directory -s \
-	-C "$(abspath $(srctree))" O="$(abspath $(objtree))/usr/.hdr_build" \
+KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -f $(srctree)/Makefile \
 	ARCH="$(ARCH)" headers_install \
 	INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
 endif

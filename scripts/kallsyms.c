@@ -248,16 +248,7 @@ static int symbol_valid(struct sym_entry *s)
 	if (symbol_prefix_char && *sym_name == symbol_prefix_char)
 		sym_name++;
 
-	/* KernelSU / SUSFS symbols hidden at link time when enabled. */
-	static const char * const ksu_susfs_namespaces[] = {
-		"ksu_",
-		"__ksu_",
-		"susfs_",
-		"ksud",
-		"kernelsu_",
-		NULL
-	};
-	/* Exact symbol names (optionally followed by compiler/LTO dot suffix). */
+	/* Exact KernelSU / SUSFS symbol names from SUSFS v2.4.0. */
 	static const char * const ksu_susfs_exact_symbols[] = {
 		"__initcall__kmod_kernelsu__355_187_kernelsu_init6",
 		"__kcfi_typeid_allowed_for_su",
@@ -815,21 +806,69 @@ static int symbol_valid(struct sym_entry *s)
 		"symbol_region",
 		"try_umount",
 		"watch_one_dir",
+		"__kcfi_typeid_delayed_work_timer_fn",
+		"__kcfi_typeid_ksu_uid_policy_get_event_fd",
+		"__kcfi_typeid_ksu_uid_policy_get_snapshot",
+		"__kcfi_typeid_noop_llseek",
+		"anon_inode_mnt",
+		"do_check_fastbootd",
+		"filenametr_cmp",
+		"filenametr_hash",
+		"ksu_free_mark",
+		"ksu_fsnotify_group",
+		"ksu_get_uid_policy_snapshot",
+		"ksu_get_user_arg_ptr",
+		"ksu_invalidate_manager_uid",
+		"ksu_is_fastbootd_requested",
+		"ksu_set_manager_appid",
+		"ksu_uid_policy_changed",
+		"ksu_uid_policy_generation",
+		"ksu_uid_policy_get_event_fd",
+		"ksu_uid_policy_get_event_fd.__key",
+		"ksu_uid_policy_get_snapshot",
+		"ksu_uid_policy_mutex",
+		"ksu_uid_policy_notify",
+		"ksu_watch_dir_data_system",
+		"policy_generation",
+		"policy_wait",
+		"susfs_add_open_redirect",
+		"susfs_add_sus_kstat",
+		"susfs_fsnotify_group",
+		"susfs_is_inode_sus_kstat",
+		"susfs_is_sign_of_zn",
+		"susfs_is_vma_addr_sus",
+		"susfs_mark_inode_sus_kstat",
+		"susfs_mark_sus_vma_addr_end_for_zn",
+		"susfs_mutex_lock_open_redirect",
+		"susfs_mutex_lock_sus_kstat",
+		"susfs_open_redirect_spoof_do_proc_readlink",
+		"susfs_open_redirect_spoof_do_sys_openat",
+		"susfs_open_redirect_spoof_show_map_vma_srcu",
+		"susfs_open_redirect_spoof_vfs_readlink",
+		"susfs_srcu_open_redirect",
+		"susfs_srcu_open_redirect_srcu_data",
+		"susfs_sus_kstat_spoof_generic_fillattr",
+		"susfs_sus_kstat_spoof_inotify_fdinfo",
+		"susfs_sus_kstat_spoof_proc_fd_seq_show",
+		"susfs_sus_kstat_spoof_show_map_vma",
+		"susfs_sus_kstat_spoof_vfs_statfs",
+		"susfs_sus_vma_addr_end",
+		"susfs_sus_vma_addr_start",
+		"susfs_update_sus_kstat",
+		"susfs_watch_dir_data_media_0",
+		"uid_policy_fops",
+		"uid_policy_poll",
+		"uid_policy_read",
+		"uid_policy_release",
+		"volumeup_pressed_count",
 		NULL
 	};
 	if (ksu_susfs_symbol_hide) {
 		const char * const *p;
 		const char *base_name = sym_name;
 
-		if (strstr(sym_name, "kernelsu_init"))
-			return 0;
-
 		if (!strncmp(sym_name, "__func__.", 9))
 			base_name = sym_name + 9;
-
-		for (p = ksu_susfs_namespaces; *p; p++)
-			if (!strncmp(base_name, *p, strlen(*p)))
-				return 0;
 
 		for (p = ksu_susfs_exact_symbols; *p; p++)
 			if (sym_matches_exact_or_suffix(base_name, *p))
