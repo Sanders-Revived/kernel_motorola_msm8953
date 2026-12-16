@@ -223,6 +223,9 @@ struct smbchg_chip {
 	u32				wa_flags;
 	unsigned int			usb_current_max;
 	unsigned int			usb_health;
+	const char			*usbc_psy_name;
+	int				usbc_current_ma;
+	int				sdp_current_ma;
 
 	/* jeita and temperature */
 	bool				batt_hot;
@@ -1746,6 +1749,7 @@ static int smbchg_get_pchg_current_map_index(struct smbchg_chip *chip)
 #define USB51_MODE_BIT		BIT(1)
 #define USB51_100MA		0
 #define USB51_500MA		BIT(1)
+#define ICL_OVERRIDE_BIT	BIT(2)
 #define WEAK_CHARGER_CURRENT    1000
 static int smbchg_set_high_usb_chg_current(struct smbchg_chip *chip,
 							int current_ma)
@@ -1847,6 +1851,22 @@ static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 		goto out;
 	} else {
 		rc = smbchg_primary_usb_en(chip, true, REASON_USB, &changed);
+	}
+
+	if (chip->usbc_psy_name && chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
+		/* BC1.2 may report SDP for a source advertising Type-C current. */
+		rc = smbchg_masked_write(chip,
+					 chip->usb_chgpth_base + CMD_IL,
+					 ICL_OVERRIDE_BIT,
+					 chip->usbc_current_ma > 500 ?
+					 ICL_OVERRIDE_BIT : 0);
+		if (rc < 0)
+			goto out;
+		if (chip->usbc_current_ma > 500 &&
+		    current_ma >= CURRENT_150_MA) {
+			rc = smbchg_set_high_usb_chg_current(chip, current_ma);
+			goto out;
+		}
 	}
 
 	if ((current_ma < CURRENT_150_MA) &&
@@ -4118,6 +4138,8 @@ static void check_battery_type(struct smbchg_chip *chip)
 
 
 
+static void smbchg_update_usbc_current(struct smbchg_chip *chip);
+
 static void smbchg_external_power_changed(struct power_supply *psy)
 {
 	//struct smbchg_chip *chip = container_of(psy,
@@ -4130,6 +4152,8 @@ static void smbchg_external_power_changed(struct power_supply *psy)
 	bool en;
 	bool unused;
 #endif
+
+	smbchg_update_usbc_current(chip);
 
 	if (chip->bms_psy_name)
 		chip->bms_psy =
@@ -4976,10 +5000,15 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 	 * modes, skip all BC 1.2 current if external typec is supported.
 	 * Note: for SDP supporting current based on USB notifications.
 	 */
-	/*if (chip->typec_psy && (type != POWER_SUPPLY_TYPE_USB))
-		current_limit_ma = chip->typec_current_ma;
-	else */if (type == POWER_SUPPLY_TYPE_USB)
-		current_limit_ma = DEFAULT_SDP_MA;
+	if (chip->usbc_current_ma > 500 &&
+	    (type == POWER_SUPPLY_TYPE_USB || type == POWER_SUPPLY_TYPE_USB_CDP ||
+	     type == POWER_SUPPLY_TYPE_USB_DCP))
+		current_limit_ma = chip->usbc_current_ma;
+	/*else if (chip->typec_psy && (type != POWER_SUPPLY_TYPE_USB))
+		current_limit_ma = chip->typec_current_ma;*/
+	else if (type == POWER_SUPPLY_TYPE_USB)
+		current_limit_ma = chip->usbc_psy_name ? chip->sdp_current_ma :
+				   DEFAULT_SDP_MA;
 	else if (type == POWER_SUPPLY_TYPE_USB_CDP)
 		current_limit_ma = DEFAULT_CDP_MA;
 	else if (type == POWER_SUPPLY_TYPE_USB_HVDCP)
@@ -5035,6 +5064,41 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 
 //out:
 	return rc;
+}
+
+static void smbchg_update_usbc_current(struct smbchg_chip *chip)
+{
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int current_ma = 0;
+
+	if (!chip->usbc_psy_name)
+		return;
+
+	/* Keep the supplier optional to avoid deferring charger probing. */
+	psy = power_supply_get_by_name(chip->usbc_psy_name);
+	if (psy) {
+		if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,
+					       &val) && val.intval &&
+		    !power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX,
+					       &val) && val.intval > 0)
+			current_ma = min(val.intval / 1000,
+				usb_current_table[
+					ARRAY_SIZE(usb_current_table) - 1]);
+		power_supply_put(psy);
+	}
+
+	mutex_lock(&chip->usb_set_present_lock);
+	if (!chip->usb_present)
+		current_ma = 0;
+
+	if (current_ma != chip->usbc_current_ma) {
+		chip->usbc_current_ma = current_ma;
+		dev_info(chip->dev, "USB-C source current: %d mA\n", current_ma);
+		if (chip->usb_present)
+			smbchg_change_usb_supply_type(chip, chip->usb_supply_type);
+	}
+	mutex_unlock(&chip->usb_set_present_lock);
 }
 
 
@@ -5317,6 +5381,8 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	/* Clear the OV detected status set before */
 	if (chip->usb_ov_det)
 		chip->usb_ov_det = false;
+	chip->usbc_current_ma = 0;
+	chip->sdp_current_ma = DEFAULT_SDP_MA;
 	if (chip->usb_psy) {
 		pr_smb(PR_MISC, "setting usb psy type = %d\n",
 				POWER_SUPPLY_TYPE_UNKNOWN);
@@ -5484,6 +5550,9 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
 {
 	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
+		chip->sdp_current_ma = current_ma;
+		if (chip->usbc_current_ma > 500)
+			current_ma = chip->usbc_current_ma;
 		/* Override if type-c charger used */
 		/*if (chip->typec_current_ma > 500 &&
 				current_ma < chip->typec_current_ma) {
@@ -9212,6 +9281,9 @@ static int smbchg_probe(struct platform_device *pdev)
 		dev_warn(&pdev->dev, "Test Mode Enabled\n");
 	chip->is_weak_charger = false;
 	chip->usb_online = -EINVAL;
+	chip->sdp_current_ma = DEFAULT_SDP_MA;
+	of_property_read_string(pdev->dev.of_node, "mmi,usbc-psy-name",
+				&chip->usbc_psy_name);
 	chip->stepchg_state = STEP_NONE;
 	smbchg_parallel_en = 0; /* Disable Parallel Charging Capabilities */
 	chip->charger_rate =  POWER_SUPPLY_CHARGE_RATE_NONE;
