@@ -1,0 +1,58 @@
+/* Copyright (c) 2018, Motorola Mobility Inc. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
+
+/* Base SoC / PMIC */
+#include "../msm8953.dtsi"
+#include "../pmi8950.dtsi"
+#include "../msm8953-pinctrl.dtsi"
+
+/* Moto common */
+#include "../carrier-channel-ids.dtsi"
+#include "../dsi-panel-mot-dummy-qhd-video.dtsi"
+#include <moto-mem-reserve.h>
+
+/ {
+	utags {
+		compatible = "mmi,utags";
+		mmi,main-utags = "/dev/block/bootdevice/by-name/utags";
+		mmi,backup-utags = "/dev/block/bootdevice/by-name/utagsBackup";
+	};
+
+	hw {
+		compatible = "mmi,utags";
+		mmi,dir-name = "hw";
+		mmi,main-utags = "/dev/block/bootdevice/by-name/hw";
+	};
+};
+
+&firmware {
+	android {
+		fstab {
+			/delete-node/ vendor;
+		};
+	};
+};
+
+&qcom_seecom {
+	qcom,appsbl-qseecom-support;
+};
+
+&soc {
+	restart@4ab000 {
+		qcom,force-warm-reboot;
+	};
+};
+
+&flash_led {
+	/delete-property/ qcom,clamp-curr;
+	qcom,clamp-current = <200>;
+};

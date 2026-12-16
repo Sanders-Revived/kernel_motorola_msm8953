@@ -703,6 +703,10 @@ dtb-$(CONFIG_SANDERS_DTB) += \
 	msm8953-sanders-p3.dtb \
 	msm8953-sanders-p4.dtb
 
+dtb-$(CONFIG_DEEN_DTB) += \
+	msm8953-deen-pvt1.dtb \
+	msm8953-deen-pvt2.dtb
+
 dtb-$(CONFIG_JETER_DTB) += \
         msm8937-jeter-p0.dtb
 
