@@ -880,26 +880,26 @@ done:
  */
 static int nqx_clock_select(struct nqx_dev *nqx_dev)
 {
-	int r = 0;
+	struct clk *clk;
+	int r;
 
-	nqx_dev->s_clk = clk_get(&nqx_dev->client->dev, "ref_clk");
+	if (!nqx_dev->s_clk) {
+		clk = devm_clk_get(&nqx_dev->client->dev, "ref_clk");
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+		nqx_dev->s_clk = clk;
+	}
 
-	if (nqx_dev->s_clk == NULL)
-		goto err_clk;
+	if (nqx_dev->clk_run)
+		return 0;
 
-	if (nqx_dev->clk_run == false)
-		r = clk_prepare_enable(nqx_dev->s_clk);
-
+	r = clk_prepare_enable(nqx_dev->s_clk);
 	if (r)
-		goto err_clk;
+		return r;
 
 	nqx_dev->clk_run = true;
 
-	return r;
-
-err_clk:
-	r = -1;
-	return r;
+	return 0;
 }
 
 /*
@@ -907,16 +907,12 @@ err_clk:
  */
 static int nqx_clock_deselect(struct nqx_dev *nqx_dev)
 {
-	int r = -1;
-
-	if (nqx_dev->s_clk != NULL) {
-		if (nqx_dev->clk_run == true) {
-			clk_disable_unprepare(nqx_dev->s_clk);
-			nqx_dev->clk_run = false;
-		}
+	if (!nqx_dev->clk_run)
 		return 0;
-	}
-	return r;
+
+	clk_disable_unprepare(nqx_dev->s_clk);
+	nqx_dev->clk_run = false;
+	return 0;
 }
 
 static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
@@ -1275,6 +1271,7 @@ static int nqx_remove(struct i2c_client *client)
 	unregister_reboot_notifier(&nfcc_notifier);
 	free_irq(client->irq, nqx_dev);
 	misc_deregister(&nqx_dev->nqx_device);
+	nqx_clock_deselect(nqx_dev);
 	mutex_destroy(&nqx_dev->read_mutex);
 	gpio_free(nqx_dev->clkreq_gpio);
 	/* optional gpio, not sure was configured in probe */
