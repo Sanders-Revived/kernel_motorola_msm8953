@@ -7,10 +7,18 @@
 #endif
 #include <asm/setup.h>
 
-#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
+#if defined(CONFIG_INITRAMFS_IGNORE_SKIP_FLAG) || \
+    defined(CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT)
 #define INITRAMFS_STR_FIND "skip_initramf"
+#endif
+
+#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
 #define INITRAMFS_STR_REPLACE "want_initramf"
 #define INITRAMFS_STR_LEN (sizeof(INITRAMFS_STR_FIND) - 1)
+#endif
+
+#ifdef CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT
+#define ANDROID_FORCE_NORMAL_BOOT_STR " androidboot.force_normal_boot=1"
 #endif
 
 static char new_command_line[COMMAND_LINE_SIZE];
@@ -83,6 +91,20 @@ static int __init proc_cmdline_init(void)
 		while ((offset_addr = strstr(offset_addr, INITRAMFS_STR_FIND)) != NULL) {
 			memcpy(offset_addr, INITRAMFS_STR_REPLACE, INITRAMFS_STR_LEN);
 			offset_addr += INITRAMFS_STR_LEN;
+		}
+	}
+#endif
+
+#ifdef CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT
+	if (strstr(saved_command_line, INITRAMFS_STR_FIND) &&
+	    !strstr(saved_command_line, "androidboot.force_normal_boot=")) {
+		if (strlen(new_command_line) + sizeof(ANDROID_FORCE_NORMAL_BOOT_STR) <=
+		    sizeof(new_command_line)) {
+			strlcat(new_command_line, ANDROID_FORCE_NORMAL_BOOT_STR,
+				sizeof(new_command_line));
+		} else {
+			pr_err("proc_cmdline: insufficient space for%s\n",
+			       ANDROID_FORCE_NORMAL_BOOT_STR);
 		}
 	}
 #endif
