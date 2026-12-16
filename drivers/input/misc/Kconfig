@@ -903,6 +903,14 @@ config INPUT_SX9310
           Say Y to enable the SAR detection application, if N here not to use the
           this SAR sensor.
 
+config INPUT_SX9310_TRIPLE
+	tristate "SX9310_TRIPLE_SAR_sensor"
+	depends on I2C
+	default n
+	help
+	  Say Y to enable the triple-channel SX9310 SAR detection application,
+	  if N here not to use this SAR sensor.
+
 config SENSORS_FPC_1020
 	tristate "fpc fingerprint sensor"
 	default n

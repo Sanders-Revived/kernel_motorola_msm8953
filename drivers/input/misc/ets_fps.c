@@ -232,7 +232,7 @@ static irqreturn_t fp_eint_func(int irq, void *dev_id)
 #ifdef CONFIG_HAS_WAKELOCK
 	wake_lock_timeout(&ets_wake_lock, msecs_to_jiffies(1500));
 #else
-	__pm_wakeup_event(&ets_wake_lock, msecs_to_jiffies(1500));
+	__pm_wakeup_event(&ets_wake_lock, 1500);
 #endif
 	return IRQ_HANDLED;
 }
@@ -249,7 +249,7 @@ static irqreturn_t fp_eint_func_ll(int irq, void *dev_id)
 #ifdef CONFIG_HAS_WAKELOCK
 	wake_lock_timeout(&ets_wake_lock, msecs_to_jiffies(1500));
 #else
-	__pm_wakeup_event(&ets_wake_lock, msecs_to_jiffies(1500));
+	__pm_wakeup_event(&ets_wake_lock, 1500);
 #endif
 	return IRQ_RETVAL(IRQ_HANDLED);
 }
@@ -749,6 +749,7 @@ static int etspi_probe(struct platform_device *pdev);
 static int etspi_remove(struct platform_device *pdev);
 
 static struct of_device_id etspi_match_table[] = {
+	{ .compatible = "egistec,et320",},
 	{ .compatible = "egistec,et516",},
 	{},
 };
