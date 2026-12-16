@@ -34,14 +34,6 @@
 	};
 };
 
-&firmware {
-	android {
-		fstab {
-			/delete-node/ vendor;
-		};
-	};
-};
-
 &qcom_seecom {
 	qcom,appsbl-qseecom-support;
 };

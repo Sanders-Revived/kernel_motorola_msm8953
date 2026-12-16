@@ -11,20 +11,8 @@
  */
 
 &firmware {
-        android {
-	    /delete-node/ vbmeta;
-                fstab {
-                        system {
-                                status = "disabled";
-                        };
-                        vendor {
-                                compatible = "android,vendor";
-                                dev = "/dev/block/platform/soc/7824900.sdhci/by-name/vendor";
-                                type = "ext4";
-                                mnt_flags = "ro,barrier=1,discard";
-                                fsmgr_flags = "wait,slotselect";
-                                status = "ok";
-                        };
-                };
-        };
+	android {
+		/delete-node/ fstab;
+		/delete-node/ vbmeta;
+	};
 };
