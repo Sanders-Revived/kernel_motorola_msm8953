@@ -7,6 +7,12 @@
 #endif
 #include <asm/setup.h>
 
+#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
+#define INITRAMFS_STR_FIND "skip_initramf"
+#define INITRAMFS_STR_REPLACE "want_initramf"
+#define INITRAMFS_STR_LEN (sizeof(INITRAMFS_STR_FIND) - 1)
+#endif
+
 static char new_command_line[COMMAND_LINE_SIZE];
 
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
@@ -62,13 +68,24 @@ static void remove_safetynet_flags(char *cmd)
 
 static int __init proc_cmdline_init(void)
 {
-	strcpy(new_command_line, saved_command_line);
+	strlcpy(new_command_line, saved_command_line, sizeof(new_command_line));
 
 	/*
 	 * Remove various flags from command line seen by userspace in order to
 	 * pass SafetyNet CTS check.
 	 */
 	remove_safetynet_flags(new_command_line);
+
+#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
+	{
+		char *offset_addr = new_command_line;
+
+		while ((offset_addr = strstr(offset_addr, INITRAMFS_STR_FIND)) != NULL) {
+			memcpy(offset_addr, INITRAMFS_STR_REPLACE, INITRAMFS_STR_LEN);
+			offset_addr += INITRAMFS_STR_LEN;
+		}
+	}
+#endif
 
 	proc_create("cmdline", 0, NULL, &cmdline_proc_fops);
 	return 0;
