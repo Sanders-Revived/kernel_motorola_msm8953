@@ -3,6 +3,14 @@ name: Aurora-Kernel
 on:
   workflow_dispatch:
     inputs:
+      device:
+        description: 'Target device'
+        required: true
+        default: 'sanders'
+        type: choice
+        options:
+          - sanders
+          - deen
       branch:
         description: 'Kernel branch to build'
         required: true
@@ -19,7 +27,7 @@ on:
 
 jobs:
   build:
-    name: ${{ matrix.variant }}
+    name: ${{ inputs.device }} - ${{ matrix.variant }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -44,8 +52,7 @@ jobs:
             with_oc: '0'
 
     env:
-      DEVICE: sanders
-      DEVICE_NAME: Moto G5s Plus
+      DEVICE: ${{ inputs.device }}
       KERNEL_NAME: Aurora Kernel
 
     steps:
@@ -73,9 +80,9 @@ jobs:
           WITH_OC: ${{ matrix.with_oc }}
           KSU_REF: ${{ inputs.ksu_ref }}
         run: |
-          echo "Variant: ${{ matrix.label }}"
+          echo "Device: ${{ inputs.device }} | Variant: ${{ matrix.label }}"
           echo "Branch: ${{ inputs.branch }} | WITH_KSU=$WITH_KSU | WITH_OC=$WITH_OC | KSU_REF=$KSU_REF"
-          ./build.sh
+          ./build.sh --device=${{ inputs.device }}
 
       - name: Set Build End Time
         run: echo "END_TIME=$(date +%s)" >> $GITHUB_ENV
@@ -90,8 +97,8 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Kernel-${{ matrix.variant }}
-          path: Aurora-Kernel-sanders*.zip
+          name: Aurora-Kernel-${{ inputs.device }}-${{ matrix.variant }}
+          path: Aurora-Kernel-${{ inputs.device }}*.zip
           if-no-files-found: error
 
       - name: Upload to Telegram
@@ -99,10 +106,10 @@ jobs:
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          document: Aurora-Kernel-sanders*.zip
+          document: Aurora-Kernel-${{ inputs.device }}*.zip
           message: |
             🌌 New Aurora Kernel build available!
-            📱 Device: Moto G5s Plus (sanders)
+            📱 Device: ${{ inputs.device == 'deen' && 'Motorola One (deen)' || 'Moto G5s Plus (sanders)' }}
             🌿 Branch: ${{ inputs.branch }}
             📦 Variant: ${{ matrix.label }}
             🛡 KSU: ${{ matrix.with_ksu == '1' && 'with KSU' || 'without KSU' }} (${{ inputs.ksu_ref }})

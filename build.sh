@@ -5,14 +5,16 @@ set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-DEVICE="sanders"
-DEVICE_NAME="Moto G5s Plus"
-DEFCONFIG="sanders_defconfig"
+DEVICE="${DEVICE:-sanders}"
+DEVICE_NAME=""
+DEFCONFIG=""
 
 OUT_DIR="$ROOT_DIR/out"
 BOOT_DIR="$OUT_DIR/arch/arm64/boot"
 DTB_DIR="$BOOT_DIR/dts/qcom"
-KERNEL_IMG="$BOOT_DIR/Image.gz"
+USE_QCDT=1
+KERNEL_TARGET=""
+KERNEL_IMG=""
 QCDT_IMG="$OUT_DIR/dt.img"
 AK3_DIR="$OUT_DIR/AnyKernel3"
 
@@ -25,8 +27,8 @@ DTBTOOL_REF="${DTBTOOL_REF:-lineage-18.1}"
 DTBTOOL_DIR="${DTBTOOL_DIR:-$ROOT_DIR/tools/dtbtool}"
 DTBTOOL_BIN="${DTBTOOL_BIN:-$OUT_DIR/host/dtbToolLineage}"
 
-AK3_REPO="${AK3_REPO:-https://github.com/Sanders-Revived/AnyKernel3.git}"
-AK3_BRANCH="${AK3_BRANCH:-sanders}"
+AK3_REPO="${AK3_REPO:-}"
+AK3_BRANCH="${AK3_BRANCH:-}"
 AK3_SUPPORTED_VERSIONS="${AK3_SUPPORTED_VERSIONS:-16 - 99}"
 
 WITH_KSU="${WITH_KSU:-0}"
@@ -48,6 +50,7 @@ usage() {
     cat <<EOF
 Usage: ./build.sh [options]
 
+  --device=<name>   Target device: sanders (default) or deen
   --ksu             Build with BakaSU and manual hooks
   --susfs           Build with BakaSU and SUSFS v2.4 inline hooks
   --no-ksu          Build without KernelSU (default)
@@ -61,9 +64,35 @@ Usage: ./build.sh [options]
   --regen-full      Regenerate the full defconfig
   -h, --help        Show this help
 
-Useful variables: TC_DIR, DTBTOOL_DIR, DTBTOOL_BIN, DTC_BIN,
-DTBTOOL_REF, AK3_SUPPORTED_VERSIONS, WITH_SUSFS and JOBS.
+Useful variables: DEVICE, TC_DIR, DTBTOOL_DIR, DTBTOOL_BIN, DTC_BIN,
+DTBTOOL_REF, AK3_REPO, AK3_BRANCH, AK3_SUPPORTED_VERSIONS, WITH_SUSFS and JOBS.
 EOF
+}
+
+configure_device() {
+    case "$DEVICE" in
+        sanders)
+            DEVICE_NAME="Moto G5s Plus"
+            DEFCONFIG="sanders_defconfig"
+            USE_QCDT=1
+            KERNEL_TARGET="Image.gz"
+            KERNEL_IMG="$BOOT_DIR/Image.gz"
+            AK3_REPO="${AK3_REPO:-https://github.com/Sanders-Revived/AnyKernel3.git}"
+            AK3_BRANCH="${AK3_BRANCH:-sanders}"
+            ;;
+        deen)
+            DEVICE_NAME="Motorola One"
+            DEFCONFIG="deen_defconfig"
+            USE_QCDT=0
+            KERNEL_TARGET="Image.gz-dtb"
+            KERNEL_IMG="$BOOT_DIR/Image.gz-dtb"
+            AK3_REPO="${AK3_REPO:-https://github.com/SHANDZIN/AnyKernel3.git}"
+            AK3_BRANCH="${AK3_BRANCH:-deen}"
+            ;;
+        *)
+            die "Unsupported device: $DEVICE (expected: sanders or deen)"
+            ;;
+    esac
 }
 
 parse_args() {
@@ -71,6 +100,7 @@ parse_args() {
 
     for arg in "$@"; do
         case "$arg" in
+            --device=*) DEVICE="${arg#*=}" ;;
             --ksu)
                 [[ -z "$KSU_MODE" || "$KSU_MODE" == ksu ]] || die "--ksu conflicts with --susfs/--no-ksu"
                 KSU_MODE=ksu
@@ -106,6 +136,7 @@ parse_args() {
     [[ "$WITH_KSU" == 1 || "$WITH_SUSFS" == 0 ]] || die "WITH_SUSFS requires WITH_KSU=1"
     [[ "$WITH_OC" == 0 || "$WITH_OC" == 1 ]] || die "WITH_OC must be 0 or 1"
     [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
+    configure_device
 }
 
 setup_toolchain() {
@@ -215,8 +246,19 @@ build_kernel() {
     )
 
     printf '[*] Building with %s parallel jobs\n' "$JOBS"
-    make -j"$JOBS" "${make_args[@]}" Image.gz dtbs
-    [[ -s "$KERNEL_IMG" ]] || die "Image.gz was not generated"
+    make -j"$JOBS" "${make_args[@]}" "$KERNEL_TARGET" dtbs
+    [[ -s "$KERNEL_IMG" ]] || die "$KERNEL_TARGET was not generated"
+
+    if [[ "$USE_QCDT" == 0 ]]; then
+        local dtb size_gz size_dtb
+        for dtb in msm8953-deen-pvt1.dtb msm8953-deen-pvt2.dtb; do
+            [[ -s "$DTB_DIR/$dtb" ]] || die "Missing DTB: $DTB_DIR/$dtb"
+        done
+        [[ -s "$BOOT_DIR/Image.gz" ]] || die "Image.gz was not generated"
+        size_gz="$(stat -c%s "$BOOT_DIR/Image.gz")"
+        size_dtb="$(stat -c%s "$KERNEL_IMG")"
+        (( size_dtb > size_gz )) || die "Image.gz-dtb ($size_dtb) is not larger than Image.gz ($size_gz)"
+    fi
 }
 
 build_qcdt() {
@@ -268,8 +310,12 @@ package_kernel() {
         sed -i "/^device\.name1=/a supported.versions=${AK3_SUPPORTED_VERSIONS}" \
             "$AK3_DIR/anykernel.sh"
     fi
-    cp "$KERNEL_IMG" "$AK3_DIR/Image.gz"
-    cp "$QCDT_IMG" "$AK3_DIR/dt"
+    if [[ "$USE_QCDT" == 1 ]]; then
+        cp "$KERNEL_IMG" "$AK3_DIR/Image.gz"
+        cp "$QCDT_IMG" "$AK3_DIR/dt"
+    else
+        cp "$KERNEL_IMG" "$AK3_DIR/Image.gz-dtb"
+    fi
 
     command -v zip >/dev/null || die "zip not found"
     (
@@ -303,10 +349,14 @@ printf '[*] Building %s (%s, KSU=%s, OC=%s)\n' \
     "$DEVICE_NAME" "$DEFCONFIG" "$WITH_KSU/$WITH_SUSFS" "$WITH_OC"
 setup_toolchain
 mkdir -p "$OUT_DIR"
-setup_dtbtool
+if [[ "$USE_QCDT" == 1 ]]; then
+    setup_dtbtool
+fi
 configure_kernel
 build_kernel
-setup_dtc
-build_qcdt
+if [[ "$USE_QCDT" == 1 ]]; then
+    setup_dtc
+    build_qcdt
+fi
 package_kernel
 printf '[+] Completed in %dm %ds\n' "$((SECONDS / 60))" "$((SECONDS % 60))"
