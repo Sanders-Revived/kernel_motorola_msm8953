@@ -1725,6 +1725,10 @@ static int smbchg_get_pchg_current_map_index(struct smbchg_chip *chip)
 {
 	int i;
 
+	/* The current map is optional when parallel charging is not configured. */
+	if (!chip->pchg_current_map_data || !chip->pchg_current_map_len)
+		return -EINVAL;
+
 	for (i = 0; i < chip->pchg_current_map_len; i++) {
 		if (chip->target_fastchg_current_ma >=
 		    chip->pchg_current_map_data[i].requested) {
@@ -2053,6 +2057,8 @@ static bool smbchg_is_parallel_usb_ok(struct smbchg_chip *chip)
 	}
 
 	index = smbchg_get_pchg_current_map_index(chip);
+	if (index < 0)
+		return false;
 	if (chip->pchg_current_map_data[index].secondary == 0)
 		return false;
 
@@ -2151,6 +2157,8 @@ static int smbchg_sw_esr_pulse_en(struct smbchg_chip *chip, bool en)
 
 	if (chip->parallel.current_max_ma != 0) {
 		index = smbchg_get_pchg_current_map_index(chip);
+		if (index < 0)
+			return -EINVAL;
 		target_current = chip->pchg_current_map_data[index].primary;
 	}
 
@@ -2413,6 +2421,8 @@ static void smbchg_parallel_usb_enable(struct smbchg_chip *chip)
 	}
 
 	index = smbchg_get_pchg_current_map_index(chip);
+	if (index < 0)
+		goto disable_parallel;
 	primary_fastchg_current = chip->pchg_current_map_data[index].primary;
 	secondary_fastchg_current =
 		chip->pchg_current_map_data[index].secondary;
@@ -9000,7 +9010,8 @@ static void smbchg_heartbeat_work(struct work_struct *work)
 				batt_ma *= -1;
 
 		index = smbchg_get_pchg_current_map_index(chip);
-		if (chip->pchg_current_map_data[index].primary ==
+		if (index >= 0 &&
+		    chip->pchg_current_map_data[index].primary ==
 		    chip->stepchg_current_ma)
 			batt_ma -= STEPCHG_CURR_ADJ;
 
