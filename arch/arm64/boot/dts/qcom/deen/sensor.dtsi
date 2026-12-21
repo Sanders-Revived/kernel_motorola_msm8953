@@ -10,6 +10,10 @@
  * GNU General Public License for more details.
  */
 
+&ssc_sensors {
+	qcom,firmware-name = "slpi";
+};
+
 &soc {
         i2c_2: i2c@78b6000 { /* BLSP1 QUP2 */
                 pinctrl-names = "i2c_active", "i2c_sleep";

@@ -26,6 +26,10 @@
 	size = <0 0x400000>;
 };
 
+&ssc_sensors {
+	qcom,firmware-name = "slpi";
+};
+
 /*These nodes are not used and cause pin conflicts*/
 /delete-node/ &wsa881x_i2c_45;
 /delete-node/ &wsa881x_i2c_f;
