@@ -22,6 +22,10 @@
 #include "msm8953-sanders-fps.dtsi"
 #include "msm8953-camera-sensor-mot-sanders.dtsi"
 
+&dump_mem {
+	size = <0 0x400000>;
+};
+
 /*These nodes are not used and cause pin conflicts*/
 /delete-node/ &wsa881x_i2c_45;
 /delete-node/ &wsa881x_i2c_f;

@@ -35,6 +35,10 @@
 	};
 };
 
+&dump_mem {
+	size = <0 0x400000>;
+};
+
 &soc {
 	wdog: qcom,wdt@b017000 {
 		qcom,bark-time = <22000>;
