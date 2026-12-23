@@ -208,7 +208,7 @@ configure_kernel() {
 
     if [[ "$WITH_KSU" == 1 ]]; then
         if [[ "$WITH_SUSFS" == 1 ]]; then
-            config_targets+=(susfs.config)
+            config_targets+=(susfs-nomount.config)
         else
             config_targets+=(ksu.config)
         fi
